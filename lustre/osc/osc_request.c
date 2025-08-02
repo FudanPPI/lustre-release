@@ -4151,7 +4151,7 @@ int osc_cleanup_common(struct obd_device *obd)
 }
 EXPORT_SYMBOL(osc_cleanup_common);
 
-static const struct obd_ops osc_obd_ops = {
+const struct obd_ops osc_obd_ops = {
 	.o_owner                = THIS_MODULE,
 	.o_add_conn             = client_import_add_conn,
 	.o_del_conn             = client_import_del_conn,
@@ -4174,30 +4174,6 @@ static const struct obd_ops osc_obd_ops = {
 LIST_HEAD(osc_shrink_list);
 DEFINE_SPINLOCK(osc_shrink_lock);
 bool osc_page_cache_shrink_enabled = true;
-
-#ifdef HAVE_SHRINKER_COUNT
-static struct ll_shrinker_ops osc_cache_sh_ops = {
-	.count_objects	= osc_cache_shrink_count,
-	.scan_objects	= osc_cache_shrink_scan,
-	.seeks		= DEFAULT_SEEKS,
-};
-#else
-static int osc_cache_shrink(struct shrinker *shrinker,
-			    struct shrink_control *sc)
-{
-	if (!osc_page_cache_shrink_enabled)
-		return 0;
-
-	(void)osc_cache_shrink_scan(shrinker, sc);
-
-	return osc_cache_shrink_count(shrinker, sc);
-}
-
-static struct ll_shrinker_ops osc_cache_sh_ops = {
-	.shrink   = osc_cache_shrink,
-	.seeks    = DEFAULT_SEEKS,
-};
-#endif
 
 static struct shrinker *osc_cache_shrinker;
 
@@ -4222,10 +4198,12 @@ static int __init osc_init(void)
 	if (rc)
 		RETURN(rc);
 
-	osc_cache_shrinker = ll_shrinker_create(&osc_cache_sh_ops, 0,
-						"osc_cache");
+	osc_cache_shrinker = ll_shrinker_create(0, "osc_cache");
 	if (IS_ERR(osc_cache_shrinker))
 		GOTO(out_kmem, rc = PTR_ERR(osc_cache_shrinker));
+
+	osc_cache_shrinker->count_objects = osc_cache_shrink_count;
+	osc_cache_shrinker->scan_objects = osc_cache_shrink_scan;
 
 	/* This is obviously too much memory, only prevent overflow here */
 	if (osc_reqpool_mem_max >= 1 << 12 || osc_reqpool_mem_max == 0)
@@ -4256,8 +4234,7 @@ static int __init osc_init(void)
 	if (rc != 0)
 		GOTO(out_req_pool, rc);
 
-	rc = class_register_type(&osc_obd_ops, NULL, false,
-				 LUSTRE_OSC_NAME, &osc_device_type);
+	rc = class_register_type(&osc_device_type);
 	if (rc < 0)
 		GOTO(out_stop_grant, rc);
 
@@ -4277,7 +4254,7 @@ out_kmem:
 
 static void __exit osc_exit(void)
 {
-	class_unregister_type(LUSTRE_OSC_NAME);
+	class_unregister_type(&osc_device_type);
 	ptlrpc_free_rq_pool(osc_rq_pool);
 	osc_stop_grant_work();
 	ll_shrinker_free(osc_cache_shrinker);

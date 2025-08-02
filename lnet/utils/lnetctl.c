@@ -2366,7 +2366,8 @@ static int yaml_lnet_config_ni(char *net_id, char *ip2net,
 				goto emitter_error;
 
 			cfs_expr_list_free(global_cpts);
-			free(cpt_array);
+			if (count > 0)
+				free(cpt_array);
 		}
 
 		yaml_mapping_end_event_initialize(&event);

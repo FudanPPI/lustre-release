@@ -1712,13 +1712,6 @@ static const struct lu_device_type_operations mgs_device_type_ops = {
 	.ldto_device_fini	= mgs_device_fini
 };
 
-static struct lu_device_type mgs_device_type = {
-	.ldt_tags	= LU_DEVICE_DT,
-	.ldt_name	= LUSTRE_MGS_NAME,
-	.ldt_ops	= &mgs_device_type_ops,
-	.ldt_ctx_tags	= LCT_MG_THREAD
-};
-
 static int mgs_obd_reconnect(const struct lu_env *env, struct obd_export *exp,
 			     struct obd_device *obd, struct obd_uuid *cluuid,
 			     struct obd_connect_data *data, void *localdata)
@@ -1822,6 +1815,15 @@ static const struct obd_ops mgs_obd_device_ops = {
 	.o_health_check		= mgs_health_check,
 };
 
+static struct lu_device_type mgs_device_type = {
+	.ldt_tags	= LU_DEVICE_DT,
+	.ldt_name	= LUSTRE_MGS_NAME,
+	.ldt_ops	= &mgs_device_type_ops,
+	.ldt_obd_ops	= &mgs_obd_device_ops,
+	.ldt_enable_proc = true,
+	.ldt_ctx_tags	= LCT_MG_THREAD
+};
+
 static int __init mgs_init(void)
 {
 	int rc;
@@ -1830,13 +1832,12 @@ static int __init mgs_init(void)
 	if (rc)
 		return rc;
 
-	return class_register_type(&mgs_obd_device_ops, NULL, true,
-				   LUSTRE_MGS_NAME, &mgs_device_type);
+	return class_register_type(&mgs_device_type);
 }
 
 static void __exit mgs_exit(void)
 {
-	class_unregister_type(LUSTRE_MGS_NAME);
+	class_unregister_type(&mgs_device_type);
 }
 
 MODULE_AUTHOR("OpenSFS, Inc. <http://www.lustre.org/>");

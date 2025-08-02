@@ -611,13 +611,6 @@ static const struct lu_device_type_operations mds_device_type_ops = {
 	.ldto_device_fini  = mds_device_fini
 };
 
-static struct lu_device_type mds_device_type = {
-	.ldt_tags     = LU_DEVICE_MD,
-	.ldt_name     = LUSTRE_MDS_NAME,
-	.ldt_ops      = &mds_device_type_ops,
-	.ldt_ctx_tags = LCT_MD_THREAD
-};
-
 static int mds_health_check(const struct lu_env *env, struct obd_device *obd)
 {
 	struct mds_device *mds = mds_dev(obd->obd_lu_dev);
@@ -668,13 +661,20 @@ static const struct obd_ops mds_obd_device_ops = {
 	.o_iocontrol	   = mds_iocontrol,
 };
 
+static struct lu_device_type mds_device_type = {
+	.ldt_tags     = LU_DEVICE_MD,
+	.ldt_name     = LUSTRE_MDS_NAME,
+	.ldt_ops      = &mds_device_type_ops,
+	.ldt_obd_ops  = &mds_obd_device_ops,
+	.ldt_ctx_tags = LCT_MD_THREAD
+};
+
 int mds_mod_init(void)
 {
-	return class_register_type(&mds_obd_device_ops, NULL, false,
-				   LUSTRE_MDS_NAME, &mds_device_type);
+	return class_register_type(&mds_device_type);
 }
 
 void mds_mod_exit(void)
 {
-	class_unregister_type(LUSTRE_MDS_NAME);
+	class_unregister_type(&mds_device_type);
 }

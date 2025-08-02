@@ -127,7 +127,7 @@ static ssize_t lov_lsm_pack_v1v3(const struct lov_stripe_md *lsm, void *buf,
 		struct lov_oinfo *loi = lsm->lsm_entries[0]->lsme_oinfo[i];
 
 		ostid_cpu_to_le(&loi->loi_oi, &lmm_objects[i].l_ost_oi);
-		lmm_objects[i].l_ost_gen = cpu_to_le32(loi->loi_ost_gen);
+		lmm_objects[i].l_ost_type = cpu_to_le32(loi->loi_comp_id);
 		lmm_objects[i].l_ost_idx = cpu_to_le32(loi->loi_ost_idx);
 	}
 
@@ -187,7 +187,7 @@ static unsigned int lov_lsme_pack_v1v3(struct lov_stripe_md_entry *lsme,
 	unsigned int i;
 
 	lmm->lmm_magic = cpu_to_le32(lsme->lsme_magic);
-	/* lmm->lmm_oi not set */
+	lmm_oi_cpu_to_le(&lmm->lmm_oi, &lsme->lsme_oi);
 	lmm->lmm_pattern = cpu_to_le32(lsme->lsme_pattern);
 	lmm->lmm_stripe_size = cpu_to_le32(lsme->lsme_stripe_size);
 	lmm->lmm_stripe_count = cpu_to_le16(lsme->lsme_stripe_count);
@@ -212,7 +212,7 @@ static unsigned int lov_lsme_pack_v1v3(struct lov_stripe_md_entry *lsme,
 		struct lov_oinfo *loi = lsme->lsme_oinfo[i];
 
 		ostid_cpu_to_le(&loi->loi_oi, &lmm_objects[i].l_ost_oi);
-		lmm_objects[i].l_ost_gen = cpu_to_le32(loi->loi_ost_gen);
+		lmm_objects[i].l_ost_type = cpu_to_le32(loi->loi_comp_id);
 		lmm_objects[i].l_ost_idx = cpu_to_le32(loi->loi_ost_idx);
 	}
 
@@ -265,10 +265,20 @@ ssize_t lov_lsm_pack(const struct lov_stripe_md *lsm, void *buf,
 		if (lsme->lsme_flags & LCME_FL_NOSYNC)
 			lcme->lcme_timestamp =
 				cpu_to_le64(lsme->lsme_timestamp);
-		lcme->lcme_extent.e_start =
-			cpu_to_le64(lsme->lsme_extent.e_start);
-		lcme->lcme_extent.e_end =
-			cpu_to_le64(lsme->lsme_extent.e_end);
+		if (lsme->lsme_flags & LCME_FL_PARITY) {
+			lcme->lcme_dstripe_count = lsme->lsme_dstripe_count;
+			lcme->lcme_cstripe_count = lsme->lsme_cstripe_count;
+			/* Parity uses lcme_id instead of extents for
+			 * mapping. This avoids the extent hole issue.
+			 */
+			lcme->lcme_extent.e_start = 0;
+			lcme->lcme_extent.e_end = 0;
+		} else {
+			lcme->lcme_extent.e_start =
+				cpu_to_le64(lsme->lsme_extent.e_start);
+			lcme->lcme_extent.e_end =
+				cpu_to_le64(lsme->lsme_extent.e_end);
+		}
 		lcme->lcme_offset = cpu_to_le32(offset);
 
 		lmm = (struct lov_mds_md *)((char *)lcmv1 + offset);

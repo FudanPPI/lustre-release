@@ -174,6 +174,9 @@ static inline void mdc_body2lvb(struct mdt_body *body, struct ost_lvb *lvb)
 	lvb->lvb_size = body->mbo_dom_size;
 }
 
+extern struct obd_ops mdc_obd_ops;
+extern struct md_ops mdc_md_ops;
+
 /* mdc_dev.c */
 extern struct lu_device_type mdc_device_type;
 int mdc_ldlm_blocking_ast(struct ldlm_lock *dlmlock,

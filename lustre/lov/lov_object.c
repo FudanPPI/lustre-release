@@ -127,11 +127,11 @@ static int lov_init_sub(const struct lu_env *env, struct lov_object *lov,
 	hdr = cl_object_header(lov2cl(lov));
 	subhdr = cl_object_header(subobj);
 
-	CDEBUG(D_INODE, DFID"@%p[%d:%d] -> "DFID"@%p: ostid: "DOSTID
-	       " ost idx: %d gen: %d\n",
+	CDEBUG(D_INODE,
+	       DFID"@%p[%d:%d] -> "DFID"@%p: ostid: "DOSTID" ost idx: %d type: %d\n",
 	       PFID(lu_object_fid(&subobj->co_lu)), subhdr, entry, stripe,
 	       PFID(lu_object_fid(lov2lu(lov))), hdr, POSTID(&oinfo->loi_oi),
-	       oinfo->loi_ost_idx, oinfo->loi_ost_gen);
+	       oinfo->loi_ost_idx, oinfo->loi_comp_id);
 
 	/* reuse ->coh_attr_guard to protect coh_parent change */
 	spin_lock(&subhdr->coh_attr_guard);
@@ -632,6 +632,7 @@ static int lov_init_composite(const struct lu_env *env, struct lov_device *dev,
 		lle->lle_type = lov_entry_type(lle->lle_lsme);
 		lle->lle_preference = 0;
 		switch (lle->lle_type) {
+		case (LOV_PATTERN_RAID0 | LOV_PATTERN_PARITY):
 		case LOV_PATTERN_RAID0:
 			lle->lle_comp_ops = &raid0_ops;
 			break;
@@ -959,11 +960,12 @@ static int lov_print_composite(const struct lu_env *env, void *cookie,
 		struct lov_layout_entry *lle = lov_entry(lov, i);
 
 		(*p)(env, cookie,
-		     DEXT ": { 0x%08X, %u, %#x, %u, %#x, %u, %u }\n",
+		     DEXT ": { 0x%08X, %u, %#x, %u, %#x, %u, %u, %u, %u }\n",
 		     PEXT(&lse->lsme_extent), lse->lsme_magic,
 		     lse->lsme_id, lse->lsme_pattern, lse->lsme_layout_gen,
 		     lse->lsme_flags, lse->lsme_stripe_count,
-		     lse->lsme_stripe_size);
+		     lse->lsme_stripe_size, lse->lsme_dstripe_count,
+		     lse->lsme_cstripe_count);
 
 		if (!lsme_is_foreign(lse))
 			lov_print_raid0(env, cookie, p, lle);
@@ -1082,10 +1084,16 @@ static int lov_attr_get_composite(const struct lu_env *env,
 		if (lov_attr->cat_kms_valid)
 			attr->cat_kms_valid = 1;
 		attr->cat_blocks += lov_attr->cat_blocks;
-		if (attr->cat_size < lov_attr->cat_size)
-			attr->cat_size = lov_attr->cat_size;
-		if (attr->cat_kms < lov_attr->cat_kms)
-			attr->cat_kms = lov_attr->cat_kms;
+		/* Don't include the size of the parity data with
+		 * the file size. You can find out the parity size
+		 * with the lmm_stripe_size of the parity component.
+		 */
+		if (!lsm_entry_is_parity(lov->lo_lsm, index)) {
+			if (attr->cat_size < lov_attr->cat_size)
+				attr->cat_size = lov_attr->cat_size;
+			if (attr->cat_kms < lov_attr->cat_kms)
+				attr->cat_kms = lov_attr->cat_kms;
+		}
 		if (attr->cat_atime < lov_attr->cat_atime)
 			attr->cat_atime = lov_attr->cat_atime;
 		if (attr->cat_ctime < lov_attr->cat_ctime)
@@ -2425,9 +2433,9 @@ int lov_read_and_clear_async_rc(struct cl_object *clob)
 					break;
 
 				for (j = 0; j < lse->lsme_stripe_count; j++) {
-					struct lov_oinfo *loi =
-							lse->lsme_oinfo[j];
+					struct lov_oinfo *loi;
 
+					loi = lse->lsme_oinfo[j];
 					if (lov_oinfo_is_dummy(loi))
 						continue;
 

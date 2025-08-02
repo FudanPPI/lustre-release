@@ -3076,7 +3076,7 @@ static int mdc_init_ea_size(struct obd_export *exp, __u32 easize,
 	RETURN(0);
 }
 
-static const struct obd_ops mdc_obd_ops = {
+struct obd_ops mdc_obd_ops = {
 	.o_owner	    = THIS_MODULE,
 	.o_add_conn	    = client_import_add_conn,
 	.o_del_conn	    = client_import_del_conn,
@@ -3094,7 +3094,7 @@ static const struct obd_ops mdc_obd_ops = {
 	.o_quotactl	    = mdc_quotactl,
 };
 
-static const struct md_ops mdc_md_ops = {
+struct md_ops mdc_md_ops = {
 	.m_get_root	    = mdc_get_root,
 	.m_null_inode	    = mdc_null_inode,
 	.m_close            = mdc_close,
@@ -3151,8 +3151,7 @@ static int __init mdc_init(void)
 		goto out_dev;
 	}
 
-	rc = class_register_type(&mdc_obd_ops, &mdc_md_ops, true,
-				 LUSTRE_MDC_NAME, &mdc_device_type);
+	rc = class_register_type(&mdc_device_type);
 	if (rc)
 		goto out_class;
 
@@ -3167,7 +3166,7 @@ out_dev:
 
 static void __exit mdc_exit(void)
 {
-	class_unregister_type(LUSTRE_MDC_NAME);
+	class_unregister_type(&mdc_device_type);
 	class_destroy(mdc_changelog_class);
 	unregister_chrdev_region(mdc_changelog_dev, MDC_CHANGELOG_DEV_COUNT);
 	idr_destroy(&mdc_changelog_minor_idr);

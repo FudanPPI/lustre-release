@@ -272,6 +272,32 @@ static int ll_adjust_lum(struct inode *inode, struct lov_user_md *lump,
 				default_offset = true;
 				break;
 			}
+
+			if (comp_v1->lcm_entries[i].lcme_flags & LCME_FL_PARITY) {
+				/* If the server backend doesn't support parity
+				 * prevent setting up parity.
+				 */
+				if (!exp_connect_parity(ll_i2mdexp(inode)))
+					return -EOPNOTSUPP;
+
+				if (comp_v1->lcm_entries[i].lcme_dstripe_count < 2 ||
+				    !comp_v1->lcm_entries[i].lcme_cstripe_count)
+					return -ERANGE;
+
+				if (comp_v1->lcm_entries[i].lcme_cstripe_count >
+				    v1->lmm_stripe_count)
+					return -ERANGE;
+
+				/* Parity need info about other components */
+				if (v1->lmm_pattern != (LOV_PATTERN_PARITY |
+							LOV_PATTERN_RAID0) ||
+				    v1->lmm_magic != LOV_MAGIC_SPECIFIC)
+					return -EINVAL;
+			} else {
+				/* Handle potential corruption. */
+				comp_v1->lcm_entries[i].lcme_dstripe_count = 0;
+				comp_v1->lcm_entries[i].lcme_cstripe_count = 0;
+			}
 		}
 	} else if (lump->lmm_magic == LOV_USER_MAGIC_V1) {
 		/* reset starting offset if xattr is copied */

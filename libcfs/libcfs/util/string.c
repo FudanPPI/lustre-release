@@ -159,6 +159,8 @@ cfs_range_expr_parse(struct cfs_lstr *src, unsigned min, unsigned max,
 			      &re->re_hi, min, max)) {
 		/* <number> - <number> is parsed */
 		re->re_stride = 1;
+		if (re->re_lo > re->re_hi)
+			goto failed;
 		goto out;
 	}
 
@@ -166,6 +168,9 @@ cfs_range_expr_parse(struct cfs_lstr *src, unsigned min, unsigned max,
 	if (cfs_gettok(src, '/', &tok)) {
 		if (!cfs_str2num_check(tok.ls_str, tok.ls_len,
 				       &re->re_hi, min, max))
+			goto failed;
+
+		if (re->re_lo > re->re_hi)
 			goto failed;
 
 		/* <number> - <number> / ... */

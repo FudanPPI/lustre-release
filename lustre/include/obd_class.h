@@ -93,10 +93,8 @@ struct obd_export *class_conn2export(struct lustre_handle *);
 #ifdef HAVE_SERVER_SUPPORT
 struct obd_type *class_add_symlinks(const char *name, bool enable_proc);
 #endif
-int class_register_type(const struct obd_ops *dt_ops,
-			const struct md_ops *md_ops, bool enable_proc,
-			const char *nm, struct lu_device_type *ldt);
-int class_unregister_type(const char *nm);
+int class_register_type(struct lu_device_type *ldt);
+int class_unregister_type(struct lu_device_type *ldt);
 
 struct obd_device *class_newdev(const char *type_name, const char *name,
 				const char *uuid);

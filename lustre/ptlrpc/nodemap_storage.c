@@ -199,11 +199,12 @@ static void nodemap_idmap_rec_init(union nodemap_rec *nr, u32 id_fs)
 }
 
 static void nodemap_range_key_init(struct nodemap_key *nk,
-				   enum nodemap_idx_type type,
+				   enum nodemap_idx_type idx_type,
+				   enum nm_range_type_bits range_type,
 				   unsigned int nm_id, unsigned int rn_id)
 {
-	nk->nk_nodemap_id = cpu_to_le32(nm_idx_set_type(nm_id, type));
-	nk->nk_range_id = cpu_to_le32(rn_id);
+	nk->nk_nodemap_id = cpu_to_le32(nm_idx_set_type(nm_id, idx_type));
+	nk->nk_range_id = cpu_to_le32(nm_idx_set_type(rn_id, range_type));
 }
 
 static int nodemap_range_rec_init(union nodemap_rec *nr,
@@ -703,7 +704,8 @@ int nodemap_idx_nodemap_del(const struct lu_nodemap *nodemap)
 
 		type = range->rn_netmask ? NODEMAP_NID_MASK_IDX :
 					   NODEMAP_RANGE_IDX;
-		nodemap_range_key_init(&nk, type, nodemap->nm_id, range->rn_id);
+		nodemap_range_key_init(&nk, type, NM_RANGE_FL_REG,
+				       nodemap->nm_id, range->rn_id);
 		rc2 = nodemap_idx_delete(&env, nodemap_mgs_ncf->ncf_obj,
 					 &nk, NULL);
 		if (rc2 < 0)
@@ -934,7 +936,7 @@ static int nodemap_idx_fileset_fragments_del(
  * @subid: subid of the fileset fragment
  *
  * Return:
- * * true	if subid is a fileset header
+ * * true if subid is a fileset header
  */
 static bool nodemap_fileset_is_header(int subid)
 {
@@ -996,8 +998,8 @@ static int nodemap_fileset_get_subid_header(unsigned int fileset_id)
 }
 
 /**
- * nodemap_fileset_info_init() - Initializes the fileset info structure based
- * on nodemap and fileset info.
+ * nodemap_idx_fileset_info_init() - Initializes the fileset info structure
+ * based on nodemap and fileset info
  * @fset_info: fileset info structure to be initialized
  * @nm_id: nodemap id the fileset belongs to
  * @fileset: fileset name
@@ -1017,6 +1019,7 @@ nodemap_idx_fileset_info_init(struct lu_nodemap_fileset_info *fset_info,
 	fset_info->nfi_subid_fragments = fset_info->nfi_subid_header + 1;
 	fset_info->nfi_fileset = fileset;
 	fset_info->nfi_ro = read_only;
+	fset_info->nfi_alt = (fileset_id != NODEMAP_FILESET_PRIM_ID);
 
 	fset_size = (unsigned int)strlen(fset_info->nfi_fileset) + 1;
 	fset_info->nfi_fragment_cnt =
@@ -1154,7 +1157,77 @@ out:
 }
 
 /**
- * nodemap_idx_fileset_del() - Deletes a fileset from the nodemap IAM.
+ * nodemap_idx_fileset_update_header() - updates only the header of an
+ * existing fileset on the nodemap IAM
+ * @nodemap: the nodemap to update the fileset
+ * @fset_info_old: fileset info of the fileset to be updated from
+ * @fset_info_new: fileset info of the fileset to be updated to
+ *
+ * If an error occurs during the IAM operation, an undo operation is performed.
+ * In case the undo operation fails the fileset subid range is cleared and -EIO
+ * is returned.
+ *
+ * Return:
+ * * %0 on success
+ * * %-EINVAL if invalid input parameters
+ * * %-EIO if undo operation failed, fileset is deleted
+ */
+int nodemap_idx_fileset_update_header(
+	const struct lu_nodemap *nodemap,
+	struct lu_nodemap_fileset_info *fset_info_old,
+	struct lu_nodemap_fileset_info *fset_info_new)
+{
+	struct lu_env env;
+	struct dt_object *idx;
+	int rc = 0, rc2 = 0;
+
+	ENTRY;
+
+	if (!nodemap || !fset_info_old || !fset_info_new)
+		RETURN(-EINVAL);
+
+	if (!nodemap_mgs()) {
+		if (nodemap->nm_dyn)
+			return 0;
+
+		rc = -EINVAL;
+		CERROR("%s: cannot add nodemap config to non-existing MGS: rc = %d\n",
+		       nodemap->nm_name, rc);
+		RETURN(rc);
+	}
+
+	rc = lu_env_init(&env, LCT_LOCAL);
+	if (rc != 0)
+		RETURN(rc);
+
+	idx = nodemap_mgs_ncf->ncf_obj;
+
+	rc = nodemap_idx_fileset_header_del(fset_info_old, &env, idx);
+	if (rc)
+		GOTO(out, rc);
+
+	rc = nodemap_idx_fileset_header_add(fset_info_new, &env, idx);
+	/* attempt undo */
+	if (rc) {
+		rc2 = nodemap_idx_fileset_header_add(fset_info_old, &env, idx);
+		if (rc2) {
+			CERROR("%s: Undo updating fileset header failed. Corrupt fileset is deleted. rc = %d : rc2 = %d\n",
+			       fset_info_new->nfi_fileset, rc, rc2);
+			/* undo failed. wipe the fileset and set error code */
+			rc2 = nodemap_idx_fileset_fragments_clear(
+				nodemap, &env, idx,
+				fset_info_old->nfi_subid_header);
+			rc = -EIO;
+		}
+	}
+
+out:
+	lu_env_fini(&env);
+	return rc;
+}
+
+/**
+ * nodemap_idx_fileset_del() - Deletes a fileset from the nodemap IAM
  * @nodemap: the nodemap to delete from
  * @fset_info: fileset info of the fileset to be deleted
  *
@@ -1315,6 +1388,7 @@ int nodemap_idx_capabilities_del(const struct lu_nodemap *nodemap)
 }
 
 int nodemap_idx_range_add(struct lu_nodemap *nodemap,
+			  enum nm_range_type_bits type,
 			  const struct lu_nid_range *range)
 {
 	struct nodemap_key nk;
@@ -1338,7 +1412,7 @@ int nodemap_idx_range_add(struct lu_nodemap *nodemap,
 
 	nodemap_range_key_init(&nk, range->rn_netmask ? NODEMAP_NID_MASK_IDX :
 							NODEMAP_RANGE_IDX,
-			       range->rn_nodemap->nm_id, range->rn_id);
+			       type, range->rn_nodemap->nm_id, range->rn_id);
 	rc = nodemap_range_rec_init(&nr, range);
 	if (rc < 0)
 		goto free_env;
@@ -1351,6 +1425,7 @@ free_env:
 }
 
 int nodemap_idx_range_del(struct lu_nodemap *nodemap,
+			  enum nm_range_type_bits type,
 			  const struct lu_nid_range *range)
 {
 	struct nodemap_key nk;
@@ -1373,7 +1448,7 @@ int nodemap_idx_range_del(struct lu_nodemap *nodemap,
 
 	nodemap_range_key_init(&nk, range->rn_netmask ? NODEMAP_NID_MASK_IDX :
 							NODEMAP_RANGE_IDX,
-			       range->rn_nodemap->nm_id, range->rn_id);
+			       type, range->rn_nodemap->nm_id, range->rn_id);
 	rc = nodemap_idx_delete(&env, nodemap_mgs_ncf->ncf_obj, &nk, NULL);
 	lu_env_fini(&env);
 
@@ -1683,15 +1758,14 @@ out:
 /**
  * nodemap_cluster_rec_fileset_alt() - Processes an alternate fileset header
  * or fragment and applies it to the nodemap
- *
  * @nodemap: nodemap to update with this fileset fragment
  * @rec: fileset fragment record
  * @fset_id: fileset id
  * @is_header: whether the record is a header
  *
  * Return:
- * * %0	on success
- * * %-ENOMEM	memory allocation failure
+ * * %0 on success
+ * * %-ENOMEM memory allocation failure
  */
 static int nodemap_cluster_rec_fileset_alt(struct lu_nodemap *nodemap,
 					   const union nodemap_rec *rec,
@@ -1744,13 +1818,12 @@ static int nodemap_capabilities_helper(struct lu_nodemap *nodemap,
 }
 
 /**
- * nodemap_fileset_subid_to_id() - Get the fileset id from the subid
- *
+ * nodemap_fileset_get_id() - Get the fileset id from the subid
  * @subid: subid of the fileset fragment
  *
  * Return:
- * * >=0	on success, representing fileset id
- * * %-EINVAL	invalid subid: subid < NODEMAP_FILESET
+ * * >=0 on success, representing fileset id
+ * * %-EINVAL invalid subid: subid < NODEMAP_FILESET
  */
 static int nodemap_fileset_get_id(int subid)
 {
@@ -1761,16 +1834,15 @@ static int nodemap_fileset_get_id(int subid)
 }
 
 /**
- * nodemap_cluster_rec_fileset() - Process a fileset fragment and apply
+ * nodemap_cluster_fileset_helper() - Process a fileset fragment and apply
  * it to the current nodemap
- *
  * @nodemap: nodemap to update with this fileset fragment
  * @rec: fileset fragment record
  * @subid: cluster idx subid of the fileset fragment
  *
  * Return:
- * * %0	on success
- * * %-EINVAL	invalid subid
+ * * %0 on success
+ * * %-EINVAL invalid subid
  */
 static int nodemap_cluster_fileset_helper(struct lu_nodemap *nodemap,
 					  const union nodemap_rec *rec,
@@ -1818,7 +1890,7 @@ static int nodemap_process_keyrec(struct nodemap_config *config,
 	enum nodemap_id_type id_type;
 	struct lnet_nid nid[2];
 	int subtype, cluster_idx_key;
-	u32 nodemap_id;
+	u32 nodemap_id, range_id;
 	u32 map[2];
 	int rc = 0;
 
@@ -1829,7 +1901,7 @@ static int nodemap_process_keyrec(struct nodemap_config *config,
 	nodemap_id = le32_to_cpu(key->nk_nodemap_id);
 	type = nodemap_get_key_type(key);
 	subtype = nodemap_get_key_subtype(key);
-	nodemap_id = nm_idx_set_type(nodemap_id, 0);
+	nodemap_id = nm_idx_get_id(nodemap_id);
 
 	CDEBUG(D_INFO, "found config entry, nm_id %d type %d subtype %d\n",
 	       nodemap_id, type, subtype);
@@ -1902,17 +1974,21 @@ static int nodemap_process_keyrec(struct nodemap_config *config,
 	case NODEMAP_RANGE_IDX:
 		lnet_nid4_to_nid(le64_to_cpu(rec->nrr.nrr_start_nid), &nid[0]);
 		lnet_nid4_to_nid(le64_to_cpu(rec->nrr.nrr_end_nid), &nid[1]);
-		rc = nodemap_add_range_helper(config, nodemap, nid, 0,
-					      le32_to_cpu(key->nk_range_id));
+		range_id = le32_to_cpu(key->nk_range_id);
+		range_id = nm_idx_get_id(range_id);
+		rc = nodemap_add_range_helper(config, nodemap, nid,
+					      0, range_id);
 		if (rc != 0)
 			GOTO(out, rc);
 		break;
 	case NODEMAP_NID_MASK_IDX:
 		nid[0] = rec->nrr2.nrr_nid_prefix;
 		nid[1] = rec->nrr2.nrr_nid_prefix;
+		range_id = le32_to_cpu(key->nk_range_id);
+		range_id = nm_idx_get_id(range_id);
 		rc = nodemap_add_range_helper(config, nodemap, nid,
 					      rec->nrr2.nrr_netmask,
-					      le32_to_cpu(key->nk_range_id));
+					      range_id);
 		if (rc != 0)
 			GOTO(out, rc);
 		break;
@@ -2196,8 +2272,8 @@ nodemap_save_config_cache(const struct lu_env *env,
 
 			type = range->rn_netmask ? NODEMAP_NID_MASK_IDX :
 						   NODEMAP_RANGE_IDX;
-			nodemap_range_key_init(&nk, type, nodemap->nm_id,
-					       range->rn_id);
+			nodemap_range_key_init(&nk, type, NM_RANGE_FL_REG,
+					       nodemap->nm_id, range->rn_id);
 			rc2 = nodemap_range_rec_init(&nr, range);
 			if (rc2 < 0) {
 				rc = rc2;

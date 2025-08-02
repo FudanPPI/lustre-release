@@ -241,9 +241,11 @@ struct lod_object {
 			 * It equals to 1 for non-composite layout. */
 			__u16		ldo_comp_cnt;
 			/* Layout mirror count for a PFLR file.
-			 * It's 0 for files with non-composite layout. */
+			 * It's 0 for files with non-mirror layout. */
 			__u16		ldo_mirror_count;
 			struct lod_mirror_entry	*ldo_mirrors;
+			/* Layout parity component count for a PFLR file. */
+			u8		ldo_ec_count;
 			__u32		ldo_is_composite:1,
 					ldo_flr_state:4,
 					ldo_comp_cached:1;
@@ -695,6 +697,12 @@ static inline bool
 lod_comp_inited(const struct lod_layout_component *entry)
 {
 	return entry->llc_flags & LCME_FL_INIT;
+}
+
+static inline bool
+lod_comp_parity(const struct lod_layout_component *entry)
+{
+	return entry->llc_flags & LCME_FL_PARITY;
 }
 
 /**

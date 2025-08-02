@@ -1764,6 +1764,9 @@ struct lu_device_type mdc_device_type = {
 	.ldt_tags = LU_DEVICE_CL,
 	.ldt_name = LUSTRE_MDC_NAME,
 	.ldt_ops = &mdc_device_type_ops,
+	.ldt_obd_ops = &mdc_obd_ops,
+	.ldt_md_ops = &mdc_md_ops,
+	.ldt_enable_proc = true,
 	.ldt_ctx_tags = LCT_CL_THREAD
 };
 

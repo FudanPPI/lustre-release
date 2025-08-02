@@ -361,17 +361,6 @@ static const struct lu_device_type_operations qmt_device_type_ops = {
 };
 
 /*
- * lu device type structure associated with the master target.
- * MDT0 uses this structure to configure the qmt.
- */
-static struct lu_device_type qmt_device_type = {
-	.ldt_tags	= LU_DEVICE_DT,
-	.ldt_name	= LUSTRE_QMT_NAME,
-	.ldt_ops	= &qmt_device_type_ops,
-	.ldt_ctx_tags	= LCT_MD_THREAD,
-};
-
-/*
  * obd_connect handler used by the MDT to connect to the master target.
  */
 static int qmt_device_obd_connect(const struct lu_env *env,
@@ -470,19 +459,27 @@ static const struct lu_device_operations qmt_lu_ops = {
 					 * configuration */
 };
 
+/*
+ * lu device type structure associated with the master target.
+ * MDT0 uses this structure to configure the qmt.
+ */
+static struct lu_device_type qmt_device_type = {
+	.ldt_tags	= LU_DEVICE_DT,
+	.ldt_name	= LUSTRE_QMT_NAME,
+	.ldt_ops	= &qmt_device_type_ops,
+	.ldt_obd_ops    = &qmt_obd_ops,
+	.ldt_enable_proc = true,
+	.ldt_ctx_tags	= LCT_MD_THREAD,
+};
+
 /* global variable initialization called when the lquota module is loaded */
 int qmt_glb_init(void)
 {
-	int rc;
-	ENTRY;
-
-	rc = class_register_type(&qmt_obd_ops, NULL, true,
-				 LUSTRE_QMT_NAME, &qmt_device_type);
-	RETURN(rc);
+	return class_register_type(&qmt_device_type);
 }
 
 /* called when the lquota module is about to be unloaded */
 void qmt_glb_fini(void)
 {
-	class_unregister_type(LUSTRE_QMT_NAME);
+	class_unregister_type(&qmt_device_type);
 }

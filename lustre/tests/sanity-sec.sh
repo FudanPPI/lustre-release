@@ -2060,7 +2060,7 @@ test_24() {
 }
 run_test 24 "check nodemap proc files for LBUGs and Oopses"
 
-test_25() {
+test_25a() {
 	local tmpfile=$(mktemp)
 	local tmpfile2=$(mktemp)
 	local tmpfile3=$(mktemp)
@@ -2128,9 +2128,9 @@ test_25() {
 	rm -f $tmpfile $tmpfile2
 	export SK_UNIQUE_NM=false
 }
-run_test 25 "test save and reload nodemap config"
+run_test 25a "test save and reload nodemap config"
 
-test_25a() {
+test_25b() {
 	local nm="c0"
 	local info_dump=$(mktemp)
 	local param_dump=$(mktemp)
@@ -2158,40 +2158,47 @@ test_25a() {
 	do_facet mgs $LCTL $nodemap_info > $info_dump ||
 		error "$nodemap_info failed"
 	stack_trap "rm -f $info_dump" EXIT
-	do_facet mgs $LCTL get_param -R nodemap > $param_dump
+	do_facet mgs $LCTL get_param -R nodemap > $param_dump ||
+		error "get_param -R nodemap failed"
 	stack_trap "rm -f $param_dump" EXIT
 
 	diff -q $info_dump $param_dump >& /dev/null ||
-		error "$nodemap_info differs from get_param output"
+		error "$nodemap_info differs from get_param output (1)"
 
 	# nodemap dump for $nm
 	do_facet mgs $LCTL $nodemap_info --name $nm > $info_dump ||
 		error "$nodemap_info failed"
-	do_facet mgs $LCTL get_param -R nodemap.$nm > $param_dump
+	do_facet mgs $LCTL get_param -R nodemap.$nm > $param_dump ||
+		error "get_param -R nodemap.$nm failed"
 
 	diff -q $info_dump $param_dump >& /dev/null ||
-		error "$nodemap_info differs from get_param output"
+		error "$nodemap_info differs from get_param output (2)"
 
 	# nodemap dump for $nm and property fileset
 	do_facet mgs $LCTL $nodemap_info --name $nm \
 		--property fileset > $info_dump ||
 		error "$nodemap_info failed"
-	do_facet mgs $LCTL get_param nodemap.$nm.fileset > $param_dump
+	do_facet mgs $LCTL get_param nodemap.$nm.fileset > $param_dump ||
+		error "get_param nodemap.$nm.fileset failed"
 
 	diff -q $info_dump $param_dump >& /dev/null ||
-		error "$nodemap_info differs from get_param output"
+		error "$nodemap_info differs from get_param output (3)"
 
 	# cross nodemap dump for property ranges
 	do_facet mgs $LCTL $nodemap_info --property ranges > $info_dump ||
 		error "$nodemap_info failed"
-	do_facet mgs $LCTL get_param -R nodemap.*.ranges > $param_dump
+	do_facet mgs $LCTL get_param -R nodemap.*.ranges > $param_dump ||
+		error "get_param -R nodemap.*.ranges failed"
+
+	diff -q $info_dump $param_dump >& /dev/null ||
+		error "$nodemap_info differs from get_param output (4)"
 
 	# back to non-nodemap setup
 	if $SHARED_KEY; then
 		export SK_UNIQUE_NM=false
 	fi
 }
-run_test 25a "test nodemap info values"
+run_test 25b "test nodemap info values"
 
 test_26() {
 	nodemap_version_check || return 0
@@ -2211,13 +2218,23 @@ do_facet_check_fileset() {
 	local nm=$2
 	local fset_check=$3
 	local fset_type=${4:-"primary"}
+	local fset_ro=${5:-"rw"}
 
 	if [[ $fset_type != "primary" && $fset_type != "alternate" ]]; then
 		error "unknown fileset type $fset_type"
 	fi
 
-	do_facet $facet "$LCTL get_param nodemap.${nm}.fileset | \
-		awk '/${fset_type}/ { if (\\\$3 == \\\"$fset_check\\\") print \\\$3 }'"
+	if [[ $fset_ro == "ro" ]]; then
+		do_facet $facet "$LCTL get_param nodemap.${nm}.fileset | \
+			awk -F '[[:blank:]]|,' '/${fset_type}/ { \
+			if (\\\$4 == \\\"$fset_check\\\" && \\\$7 == \\\"ro\\\" ) \
+			print \\\$4 }'"
+	else
+		do_facet $facet "$LCTL get_param nodemap.${nm}.fileset | \
+			awk -F '[[:blank:]]|,' '/${fset_type}/ { \
+			if (\\\$4 == \\\"$fset_check\\\" && \\\$7 != \\\"ro\\\" ) \
+			print \\\$4 }'"
+	fi
 }
 
 wait_update_facet_fileset() {
@@ -2247,7 +2264,6 @@ wait_nm_sync_fileset() {
 	local fset_expected=$3
 	local fset_type=${4:-"primary"}
 	local fset_ro=${5:-false}
-	local fset_access="rw"
 	local awk_expr
 
 	if [[ $fset_type != "primary" && $fset_type != "alternate" ]]; then
@@ -3453,6 +3469,172 @@ test_27e() {
 	multi_fileset_test_run $nm true
 }
 run_test 27e "test multiple filesets mounting rules (ro)"
+
+test_27f() {
+	local nm="c0"
+	local prim_fset="/prim_fset"
+	local prim_fset_new="/prim_fset_new"
+	local alt_fset1="/alt_fset1"
+	local alt_fset1_new="/alt_fset1_new"
+	local alt_fset2="/alt_fset2"
+	local invalid_fset="/invalid"
+	local dup_fset="/duplicate"
+
+	(( $MGS_VERSION >= $(version_code 2.16.56) )) ||
+		skip "Need MGS >= 2.16.56 for multiple filesets"
+
+	# if servers run on the same node, it is impossible to tell if they get
+	# synced with the mgs, so this test needs to be skipped
+	if [[ $(facet_active_host mgs) == $(facet_active_host mds) &&
+	      $(facet_active_host mgs) == $(facet_active_host ost1) ]]; then
+		skip "local mode not supported"
+	fi
+
+	stack_trap nodemap_test_cleanup EXIT
+
+	nodemap_test_setup
+	if $SHARED_KEY; then
+		export SK_UNIQUE_NM=true
+	fi
+
+	stack_trap "nodemap_clear_filesets_and_wait $nm" EXIT
+
+	do_facet mgs $LCTL nodemap_fileset_add --name $nm \
+		--fileset $prim_fset ||
+		error "unable to add fileset $prim_fset info to nodemap $nm"
+	do_facet mgs $LCTL nodemap_fileset_add --name $nm --fileset $alt_fset1 \
+		--alt ||
+		error "unable to add fileset $alt_fset1 info to nodemap $nm"
+	do_facet mgs $LCTL nodemap_fileset_add --name $nm --fileset $alt_fset2 \
+		--alt --ro ||
+		error "unable to add fileset $alt_fset2 info to nodemap $nm"
+
+	wait_nm_sync_fileset $nm $alt_fset2 $alt_fset2 "alternate" true
+
+	# Test 1: Rename primary fileset
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $prim_fset --rename $prim_fset_new ||
+		error "failed to rename primary fileset"
+	wait_nm_sync_fileset $nm $prim_fset_new $prim_fset_new "primary"
+
+	# Test 2: Rename alternate fileset
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $alt_fset1 --rename $alt_fset1_new ||
+		error "failed to rename alternate fileset"
+	wait_nm_sync_fileset $nm $alt_fset1_new $alt_fset1_new "alternate"
+
+	# Test 3: Convert primary to alternate
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $prim_fset_new --alt ||
+		error "failed to convert primary fileset to alt fileset"
+	wait_nm_sync_fileset $nm $prim_fset_new $prim_fset_new "alternate"
+
+	# Test 4: Convert alternate to primary
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $alt_fset1_new --prim ||
+		error "failed to convert alt fileset to primary"
+	wait_nm_sync_fileset $nm $alt_fset1_new $alt_fset1_new "primary"
+
+	# Test 5: Change access mode RW->RO for primary
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $alt_fset1_new --ro ||
+		error "failed to change primary fileset to read-only"
+	wait_nm_sync_fileset $nm $alt_fset1_new $alt_fset1_new "primary" true
+
+	# Test 6: Change access mode RO->RW for primary
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $alt_fset1_new --rw ||
+		error "failed to change primary fileset to read-write"
+	wait_nm_sync_fileset $nm $alt_fset1_new $alt_fset1_new "primary"
+
+	# Test 7: Change access mode RO->RW for alternate
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $alt_fset2 --rw ||
+		error "failed to change alternate fileset to read-write"
+	wait_nm_sync_fileset $nm $alt_fset2 $alt_fset2 "alternate"
+
+	# Test 8: Change access mode RW->RO for alternate
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $alt_fset2 --ro ||
+		error "failed to change alternate fileset to read-only"
+	wait_nm_sync_fileset $nm $alt_fset2 $alt_fset2 "alternate" true
+
+	# Test 9: Modify non-existent fileset (should fail)
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset "/nonexistent" --ro &&
+		error "modifying non-existent fileset /nonexistent should fail"
+
+	# Test 10: Modify with invalid fileset path (should fail)
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $alt_fset2 --rename "invalid_no_slash" &&
+		error "modifying fileset with 'invalid_no_slash' should fail"
+
+	# Test 11: Modify with duplicate fileset path (should fail)
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $alt_fset2 --rename $alt_fset1_new &&
+		error "modifying fileset to duplicate path should fail"
+
+	# Combined parameter changes
+	# Test 12: Change path and access mode RW->RO for primary
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $alt_fset1_new --rename $prim_fset --ro ||
+		error "failed to change path and access for primary fileset"
+	wait_nm_sync_fileset $nm $prim_fset $prim_fset "primary" true
+
+	# Test 13: Change path and convert primary to alternate
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $prim_fset --rename $alt_fset1 --alt ||
+		error "failed to change path and convert primary fileset to alt"
+	wait_nm_sync_fileset $nm $prim_fset "" "primary"
+	wait_nm_sync_fileset $nm $alt_fset1 $alt_fset1 "alternate" true
+
+	# Test 14: Change path and access mode RO->RW for alternate
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $alt_fset2 --rename $alt_fset1_new --rw ||
+		error "failed to change path and access mode for alternate fileset $alt_fset2"
+	wait_nm_sync_fileset $nm $alt_fset1_new $alt_fset1_new "alternate"
+
+	# Test 15: Change path and convert alternate to primary
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $alt_fset1_new --rename $prim_fset --prim ||
+		error "failed to change path and convert alt fileset to primary"
+	wait_nm_sync_fileset $nm $prim_fset $prim_fset "primary"
+
+	# Test 16: Change path, access mode, and prim -> alt
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $prim_fset --rename $alt_fset2 --ro --alt ||
+		error "failed to change multiple parameters for prim fileset"
+	wait_nm_sync_fileset $nm $prim_fset "" "primary"
+	wait_nm_sync_fileset $nm $alt_fset2 $alt_fset2 "alternate" true
+
+	# Test 17: Change path, access mode, and alt -> prim
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $alt_fset1 --rename $prim_fset --rw --prim ||
+		error "failed to change multiple parameters for alt fileset"
+	wait_nm_sync_fileset $nm $alt_fset1 "" "alternate"
+	wait_nm_sync_fileset $nm $prim_fset $prim_fset "primary"
+
+	# Test 18: Attempt overwrite. prim exists (should fail)
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $prim_fset_new --rename $prim_fset --rw --prim &&
+		error "should not be able to overwrite prim fileset"
+
+	# Test 19: Attempt overwrite. alt exists (should fail)
+	do_facet mgs $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $prim_fset --rename $alt_fset2 --ro --alt &&
+		error "should not be able to overwrite alt fileset"
+
+	nodemap_clear_filesets_and_wait $nm
+
+	# back to non-nodemap setup
+	if $SHARED_KEY; then
+		export SK_UNIQUE_NM=false
+	fi
+
+	# nodemap cleanup implicitly disables previous stack_traps
+	nodemap_test_cleanup
+}
+run_test 27f "test nodemap_fileset_modify"
 
 test_28() {
 	if ! $SHARED_KEY; then
@@ -8474,6 +8656,272 @@ test_72d() {
 }
 run_test 72d "fileset inheritance for dynamic nodemap"
 
+cleanup_72e() {
+	# unmount client
+	if is_mounted $MOUNT; then
+		umount_client $MOUNT || error "umount $MOUNT failed"
+	fi
+
+	# reset and deactivate nodemaps, remount client
+	cleanup_local_client_nodemap
+
+	# remount client on $MOUNT_2
+	if [ "$MOUNT_2" ]; then
+		mount_client $MOUNT2 ${MOUNT_OPTS} || error "remount failed"
+	fi
+	wait_ssk
+}
+
+test_72e() {
+	local client_ip=$(host_nids_address $HOSTNAME $NETTYPE)
+	local client_nid=$(h2nettype $client_ip)
+	local nm=c0
+	local dynnm=c1
+	local exp_cnt_orig
+	local exp_cnt_new
+
+	(( $MDS1_VERSION >= $(version_code 2.16.56) )) ||
+		skip "Need MDS version >= 2.16.56"
+
+	stack_trap cleanup_72e EXIT
+
+	# unmount client completely
+	umount_client $MOUNT || error "umount $MOUNT failed"
+	if is_mounted $MOUNT2; then
+		umount_client $MOUNT2 || error "umount $MOUNT2 failed"
+	fi
+
+	# setup nodemap
+	setup_local_client_nodemap $nm 1 1
+
+	# remount client to take nodemap into account
+	zconf_mount_clients $HOSTNAME $MOUNT $MOUNT_OPTS ||
+		error "remount failed"
+	wait_ssk
+
+	# check nodemap exports
+	do_facet mds1 "$LCTL get_param nodemap.*.exports"
+	exp_cnt_orig=$(do_facet mds1 "$LCTL get_param nodemap.$nm.exports |
+			grep -c $client_nid")
+	(( exp_cnt_orig != 0 )) ||
+		error "no exports for $client_nid found on $nm"
+
+	# create dynamic nodemap
+	do_facet mds1 $LCTL nodemap_add -d -p $nm $dynnm ||
+		error "failed to create dynamic nodemap"
+	do_facet mds1 $LCTL nodemap_add_range --name $dynnm \
+		--range $client_nid ||
+		error "add_range on $dynnm failed"
+
+	# check nodemap exports, without remounting
+	do_facet mds1 "$LCTL get_param nodemap.*.exports"
+	exp_cnt_new=$(do_facet mds1 "$LCTL get_param nodemap.$nm.exports |
+			grep -c $client_nid")
+	(( exp_cnt_new == 0 )) ||
+		error "found $exp_cnt_new exports for $client_nid on $nm"
+	exp_cnt_new=$(do_facet mds1 "$LCTL get_param nodemap.$dynnm.exports |
+			grep -c $client_nid")
+	(( exp_cnt_new == exp_cnt_orig )) ||
+		error "found $exp_cnt_new exports for $client_nid on $dynnm, expected $exp_cnt_orig"
+
+	# remove dynamic nodemap
+	do_facet mds1 $LCTL nodemap_del $dynnm ||
+		error "failed to delete dynamic nodemap"
+
+	# check nodemap exports again
+	do_facet mds1 "$LCTL get_param nodemap.*.exports"
+	exp_cnt_new=$(do_facet mds1 "$LCTL get_param nodemap.$nm.exports |
+			grep -c $client_nid")
+	(( exp_cnt_new == exp_cnt_orig )) ||
+		error "found $exp_cnt_new exports for $client_nid on $nm, expected $exp_cnt_orig"
+}
+run_test 72e "dynamic nodemap reclassify"
+
+cleanup_72f() {
+	local nm=$1
+	local dyn_nm=$2
+	do_facet ost1 $LCTL nodemap_del $dyn_nm
+	nodemap_clear_filesets_and_wait $nm
+	do_facet mgs $LCTL nodemap_del $nm
+	wait_nm_sync $nm id ''
+}
+
+test_72f() {
+	local mgsnm="mgsnm_test72f"
+	local nm="dynnm_test72f"
+	local fileset_prim="/primary"
+	local fileset_alt1="/alt1"
+	local fileset_alt2="/alt2"
+	local val
+
+	(( OST1_VERSION >= $(version_code 2.16.56) )) ||
+		skip "Need OSS >= 2.16.56 multiple fileset"
+
+	[[ "$(facet_active_host mgs)" != "$(facet_active_host ost1)" ]] ||
+		skip "Need servers on different hosts"
+
+	stack_trap "cleanup_72f $mgsnm $nm" EXIT
+
+	# create parent nodemap
+	do_facet mgs $LCTL nodemap_add $mgsnm ||
+		error "adding $mgsnm on MGS failed"
+	wait_nm_sync $mgsnm id '' inactive
+
+	# create dynamic nodemap
+	do_facet ost1 $LCTL nodemap_add -d -p $mgsnm $nm ||
+		error "dynamic nodemap on server failed"
+	val=$(do_facet_check_fileset ost1 $nm "" "primary")
+	[[ "$val" == "" ]] ||
+		error "$nm should have empty fileset"
+
+	do_facet ost1 $LCTL nodemap_info --name $nm
+
+	# initial tests without parent filesets, i.e., no restrictions
+	do_facet ost1 $LCTL nodemap_fileset_add --name $nm \
+		--fileset $fileset_prim ||
+		error "add fileset $fileset_prim to $nm failed"
+	val=$(do_facet_check_fileset ost1 $nm "$fileset_prim" "primary")
+	[[ "$val" == "$fileset_prim" ]] ||
+		error "$nm should have fileset $fileset_prim"
+
+	do_facet ost1 $LCTL nodemap_fileset_add --name $nm \
+		--fileset $fileset_alt1 --alt ||
+		error "add fileset $fileset_alt1 to $nm failed"
+	val=$(do_facet_check_fileset ost1 $nm "$fileset_alt1" "alternate")
+	[[ "$val" == "$fileset_alt1" ]] ||
+		error "$nm should have fileset $fileset_alt1"
+
+	do_facet ost1 $LCTL nodemap_fileset_add --name $nm \
+		--fileset $fileset_alt2 --alt --ro ||
+		error "add fileset $fileset_alt2 to $nm failed"
+	val=$(do_facet_check_fileset ost1 $nm "$fileset_alt2" "alternate" "ro")
+	[[ "$val" == "$fileset_alt2" ]] ||
+		error "$nm should have fileset $fileset_alt2"
+
+	do_facet ost1 $LCTL nodemap_info --name $nm  --property fileset
+
+	# shuffle filesets around with fileset modify
+	do_facet ost1 $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $fileset_prim --alt ||
+		error "failed to convert primary fileset to alt fileset"
+	val=$(do_facet_check_fileset ost1 $nm "$fileset_prim" "alternate")
+	[[ "$val" == "$fileset_prim" ]] ||
+		error "$nm should have fileset $fileset_prim"
+	do_facet ost1 $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $fileset_alt2 --prim --rw ||
+		error "failed to convert alt fileset to primary"
+	val=$(do_facet_check_fileset ost1 $nm "$fileset_alt2" "primary")
+	[[ "$val" == "$fileset_alt2" ]] ||
+		error "$nm should have fileset $fileset_alt2"
+	do_facet ost1 $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $fileset_alt1 --ro ||
+		error "failed to change alt fileset to read-only"
+	val=$(do_facet_check_fileset ost1 $nm "$fileset_alt1" "alternate" "ro")
+	[[ "$val" == "$fileset_alt1" ]] ||
+		error "$nm should have fileset $fileset_alt1"
+
+	do_facet ost1 $LCTL nodemap_info --name $nm --property fileset
+
+	# add filesets to parent nodemap (deletes dynamic nodemap)
+	do_facet mgs $LCTL nodemap_fileset_add --name $mgsnm \
+		--fileset $fileset_prim --ro ||
+		error "add fileset $fileset_prim to $mgsnm failed"
+	do_facet mgs $LCTL nodemap_fileset_add --name $mgsnm \
+		--fileset $fileset_alt1 --alt ||
+		error "add fileset $fileset_alt1 to $mgsnm failed"
+	do_facet mgs $LCTL nodemap_fileset_add --name $mgsnm \
+		--fileset $fileset_alt2 --alt --ro ||
+		error "add fileset $fileset_alt2 to $mgsnm failed"
+	wait_nm_sync $mgsnm fileset '' inactive
+
+	# create dynamic nodemap
+	do_facet ost1 $LCTL nodemap_add -d -p $mgsnm $nm ||
+		error "dynamic nodemap on server failed"
+	val=$(do_facet_check_fileset ost1 $nm "$fileset_prim" "primary" "ro")
+	[[ "$val" == "$fileset_prim" ]] ||
+		error "$nm should filesets set"
+
+	do_facet ost1 $LCTL nodemap_info --name $nm --property fileset
+
+	# 1. convert $fileset_prim to alternate (should succeed)
+	do_facet ost1 $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $fileset_prim --alt ||
+		error "failed to convert primary fileset to alt fileset"
+	val=$(do_facet_check_fileset ost1 $nm "$fileset_prim" "alternate" "ro")
+	[[ "$val" == "$fileset_prim" ]] ||
+		error "$nm should have fileset $fileset_prim"
+	# 2. convert $fileset_alt2 to primary and change ro -> rw (should fail)
+	do_facet ost1 $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $fileset_alt2 --prim --rw &&
+		error "should not be able to convert ro alt fileset to rw prim"
+	# 3. convert $fileset_alt2 to prim and rename (should succeed)
+	do_facet ost1 $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $fileset_alt2 --prim --rename "${fileset_alt2}/alt" ||
+		error "failed to convert alt fileset to primary"
+	val=$(do_facet_check_fileset ost1 $nm "${fileset_alt2}/alt" \
+		"primary" "ro")
+	[[ "$val" == "${fileset_alt2}/alt" ]] ||
+		error "$nm should have fileset ${fileset_alt2}/alt"
+	# 4. change $fileset_prim ro -> rw (should fail)
+	do_facet ost1 $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $fileset_prim --rw &&
+		error "should not be able to change ro alt fileset to rw"
+	# 5. change $fileset_alt1 rw -> ro (should succeed)
+	do_facet ost1 $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $fileset_alt1 --ro ||
+		error "failed to change alt rw fileset to ro"
+	val=$(do_facet_check_fileset ost1 $nm "$fileset_alt1" "alternate" "ro")
+	[[ "$val" == "$fileset_alt1" ]] ||
+		error "$nm should have fileset $fileset_alt1"
+	# 6. rename $fileset_prim to /prim (should fail)
+	do_facet ost1 $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $fileset_prim --rename "/prim" &&
+		error "should not be able to rename primary fileset outside parent's namespace restrictions"
+	# 7. delete $fileset_alt2 (should succeed)
+	do_facet ost1 $LCTL nodemap_fileset_del --name $nm \
+		--fileset "${fileset_alt2}/alt" ||
+		error "failed to delete alt fileset ${fileset_alt2}/alt"
+	val=$(do_facet_check_fileset ost1 $nm "${fileset_alt2}/alt" "primary")
+	[[ -z "$val" ]] ||
+		error "$nm should not have fileset ${fileset_alt2}/alt"
+	# 8. delete $fileset_alt1 (should succeed)
+	do_facet ost1 $LCTL nodemap_fileset_del --name $nm \
+		--fileset $fileset_alt1 ||
+		error "failed to delete alt fileset $fileset_alt1"
+	val=$(do_facet_check_fileset ost1 $nm "$fileset_alt1" "alternate" "ro")
+	[[ -z "$val" ]] ||
+		error "$nm should not have fileset $fileset_alt1"
+	# 9. rename $fileset_primary and change ro -> rw (should succeed)
+	do_facet ost1 $LCTL nodemap_fileset_modify --name $nm \
+		--fileset $fileset_prim --rename "${fileset_alt1}/alt" --rw ||
+		error "failed to rename primary fileset to ${fileset_alt1}/alt"
+	val=$(do_facet_check_fileset ost1 $nm "${fileset_alt1}/alt" "alternate")
+	# 10. rename $fileset_primary to /primary/prim (should fail)
+	do_facet ost1 $LCTL nodemap_fileset_modify --name $nm \
+		--fileset "${fileset_alt1}/alt" --rename "$fileset_prim" &&
+		error "should not be able to rename alt rw fileset to '/primary' which can only be read-only"
+	# 11. rename $fileset_primary and change rw -> ro (should succeed)
+	do_facet ost1 $LCTL nodemap_fileset_modify --name $nm \
+		--fileset "${fileset_alt1}/alt" --rename "$fileset_prim" --ro ||
+		error "failed to rename alt fileset to $fileset_prim"
+	val=$(do_facet_check_fileset ost1 $nm "$fileset_prim" "alternate" "ro")
+	[[ "$val" == "$fileset_prim" ]] ||
+		error "$nm should have fileset $fileset_prim"
+	# 12. convert $fileset_primary to primary (should succeed)
+	do_facet ost1 $LCTL nodemap_fileset_modify --name $nm \
+		--fileset "$fileset_prim" --prim ||
+		error "failed to convert alt fileset to primary"
+	val=$(do_facet_check_fileset ost1 $nm "$fileset_prim" "primary" "ro")
+	[[ "$val" == "$fileset_prim" ]] ||
+		error "$nm should have fileset $fileset_prim"
+	# 13. attempt to clear remaining filesets (should fail)
+	do_facet ost1 $LCTL nodemap_fileset_del --name $nm --all &&
+		error "should not be able to clear filesets on dynamic nodemap"
+
+	do_facet ost1 $LCTL nodemap_info --name $nm --property fileset
+}
+run_test 72f "fileset_modify on dynamic nodemap"
+
 test_73() {
 	local vaultdir1=$DIR/$tdir/vault1
 	local vaultdir2=$DIR/$tdir/vault2
@@ -9009,6 +9457,7 @@ test_75a() {
 	local tf="testfile"
 	local client_trusted
 	local run_as_tenant
+	local have_dom_falloc=true
 	local out
 
 	# This test checks that the enable_resource_id_check flag works
@@ -9035,6 +9484,7 @@ test_75a() {
 	client_tenant=${clients_arr[1]}
 	run_as_tenant="do_node $client_tenant $RUNAS_CMD -u $ID0"
 	run_as_trusted="do_node $client_trusted"
+	check_fallocate_supported mds1 || have_dom_falloc=false
 
 	setup_75a
 
@@ -9199,7 +9649,7 @@ test_75a() {
 	75a_op_test "rm ${MOUNT}/$tfile_tenant" true
 	75a_op_test "rm ${MOUNT}/$tfile_tr" true
 	# 13. Data on MDT cases
-	if [[ "$mds1_FSTYPE" == "ldiskfs" ]]; then
+	if [[ "$mds1_FSTYPE" == "ldiskfs" && $have_dom_falloc == true ]]; then
 		75a_op_test "fallocate -l 1M ${MOUNT}/${tfile_trusted}_dom" true
 	fi
 	75a_op_test "$TRUNCATE ${MOUNT}/${tfile_trusted}_dom 524288" true
@@ -9208,7 +9658,7 @@ test_75a() {
 	75a_read_test "cat ${MOUNT}/${tfile_trusted}_dom" true
 	75a_op_test "rm ${MOUNT}/${tfile_trusted}_dom" true
 
-	if [[ "$mds1_FSTYPE" == "ldiskfs" ]]; then
+	if [[ "$mds1_FSTYPE" == "ldiskfs" && $have_dom_falloc == true ]]; then
 		75a_op_test "fallocate -l 1M ${MOUNT}/${tfile_tenant}_dom" true
 	fi
 	75a_op_test "$TRUNCATE ${MOUNT}/${tfile_tenant}_dom 524288" true
@@ -9323,7 +9773,7 @@ test_75a() {
 	75a_op_test "rm ${MOUNT}/$tfile_tenant" true
 	75a_op_test "rm ${MOUNT}/$tfile_tr" false
 	# 13. Data on MDT cases
-	if [[ "$mds1_FSTYPE" == "ldiskfs" ]]; then
+	if [[ "$mds1_FSTYPE" == "ldiskfs" && $have_dom_falloc == true ]]; then
 		75a_op_test "fallocate -l 1M ${MOUNT}/${tfile_trusted}_dom" \
 			false
 	fi
@@ -9332,7 +9782,7 @@ test_75a() {
 	75a_read_test "cat ${MOUNT}/${tfile_trusted}_dom" false
 	75a_op_test "rm ${MOUNT}/${tfile_trusted}_dom" false
 
-	if [[ "$mds1_FSTYPE" == "ldiskfs" ]]; then
+	if [[ "$mds1_FSTYPE" == "ldiskfs" && $have_dom_falloc == true ]]; then
 		75a_op_test "fallocate -l 1M ${MOUNT}/${tfile_tenant}_dom" true
 	fi
 	75a_op_test "$TRUNCATE ${MOUNT}/${tfile_tenant}_dom 524288" true

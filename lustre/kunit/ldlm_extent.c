@@ -21,15 +21,16 @@
 
 static const struct lu_device_type_operations ldlm_test_type_ops;
 
+static const struct obd_ops extent_ops = {
+	.o_owner       = THIS_MODULE,
+};
+
 static struct lu_device_type ldlm_test_device_type = {
 	.ldt_tags     = LU_DEVICE_MISC,
 	.ldt_name     = LUSTRE_TEST_LDLM_DEVICE,
 	.ldt_ops      = &ldlm_test_type_ops,
+	.ldt_obd_ops  = &extent_ops,
 	.ldt_ctx_tags = LCT_LOCAL
-};
-
-static const struct obd_ops extent_ops = {
-	.o_owner       = THIS_MODULE,
 };
 
 static struct ldlm_res_id RES_ID = {
@@ -105,9 +106,7 @@ static int ldlm_extent_init(void)
 
 	prandom_seed_state(&rstate, 42);
 
-	class_register_type(&extent_ops, NULL, false,
-			    LUSTRE_TEST_LDLM_DEVICE,
-			    &ldlm_test_device_type);
+	class_register_type(&ldlm_test_device_type);
 
 	OBD_ALLOC(name, MAX_OBD_NAME);
 	OBD_ALLOC(uuid, MAX_OBD_NAME);
@@ -230,7 +229,7 @@ static int ldlm_extent_init(void)
 
 	ldlm_resource_putref(res);
 	ldlm_namespace_free_post(ns);
-	class_unregister_type(LUSTRE_TEST_LDLM_DEVICE);
+	class_unregister_type(&ldlm_test_device_type);
 
 	return 0;
 }

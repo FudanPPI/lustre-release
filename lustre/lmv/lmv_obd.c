@@ -4596,6 +4596,9 @@ static struct lu_device_type lmv_device_type = {
 	.ldt_tags     = LU_DEVICE_MISC,
 	.ldt_name     = LUSTRE_LMV_NAME,
 	.ldt_ops      = &lmv_type_ops,
+	.ldt_obd_ops  = &lmv_obd_ops,
+	.ldt_md_ops   = &lmv_md_ops,
+	.ldt_enable_proc = true,
 	.ldt_ctx_tags = LCT_LOCAL
 };
 
@@ -4607,13 +4610,12 @@ static int __init lmv_init(void)
 	if (rc)
 		return rc;
 
-	return class_register_type(&lmv_obd_ops, &lmv_md_ops, true,
-				   LUSTRE_LMV_NAME, &lmv_device_type);
+	return class_register_type(&lmv_device_type);
 }
 
 static void __exit lmv_exit(void)
 {
-	class_unregister_type(LUSTRE_LMV_NAME);
+	class_unregister_type(&lmv_device_type);
 }
 
 MODULE_AUTHOR("OpenSFS, Inc. <http://www.lustre.org/>");

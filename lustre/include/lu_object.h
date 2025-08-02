@@ -325,9 +325,15 @@ struct lu_device_type {
 	 */
 	char                                   *ldt_name;
 	/*
+	 * Enable proc
+	 */
+	bool                                    ldt_enable_proc;
+	/*
 	 * Operations for this type.
 	 */
 	const struct lu_device_type_operations *ldt_ops;
+	const struct obd_ops                   *ldt_obd_ops;
+	const struct md_ops                    *ldt_md_ops;
 	/*
 	 * todo XXX: temporary: context tags used by obd_*() calls.
 	 */

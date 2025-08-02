@@ -8845,10 +8845,14 @@ static const struct lu_device_type_operations osd_device_type_ops = {
 	.ldto_device_fini = osd_device_fini
 };
 
+static const struct obd_ops osd_obd_device_ops;
+
 static struct lu_device_type osd_device_type = {
 	.ldt_tags     = LU_DEVICE_DT,
 	.ldt_name     = LUSTRE_OSD_LDISKFS_NAME,
 	.ldt_ops      = &osd_device_type_ops,
+	.ldt_obd_ops  = &osd_obd_device_ops,
+	.ldt_enable_proc = true,
 	.ldt_ctx_tags = LCT_LOCAL,
 };
 
@@ -9012,8 +9016,7 @@ static int __init osd_init(void)
 	if (rc)
 		return rc;
 
-	rc = class_register_type(&osd_obd_device_ops, NULL, true,
-				 LUSTRE_OSD_LDISKFS_NAME, &osd_device_type);
+	rc = class_register_type(&osd_device_type);
 	if (rc) {
 		lu_kmem_fini(ldiskfs_caches);
 		return rc;
@@ -9072,7 +9075,7 @@ static void __exit osd_exit(void)
 				  &lustre_attr_flush_descriptors_cnt.attr);
 		kobject_put(kobj);
 	}
-	class_unregister_type(LUSTRE_OSD_LDISKFS_NAME);
+	class_unregister_type(&osd_device_type);
 	lu_kmem_fini(ldiskfs_caches);
 }
 

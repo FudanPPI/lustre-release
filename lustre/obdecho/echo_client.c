@@ -865,6 +865,7 @@ static struct lu_device_type echo_device_type = {
 	.ldt_tags     = LU_DEVICE_CL,
 	.ldt_name     = LUSTRE_ECHO_CLIENT_NAME,
 	.ldt_ops      = &echo_device_type_ops,
+	.ldt_obd_ops  = &echo_client_obd_ops,
 	.ldt_ctx_tags = LCT_CL_THREAD | LCT_MD_THREAD | LCT_DT_THREAD,
 };
 /** @} echo_init */
@@ -2555,7 +2556,7 @@ out:
 	return rc;
 }
 
-static const struct obd_ops echo_client_obd_ops = {
+const struct obd_ops echo_client_obd_ops = {
 	.o_owner       = THIS_MODULE,
 	.o_iocontrol   = echo_client_iocontrol,
 	.o_connect     = echo_client_connect,
@@ -2580,17 +2581,14 @@ static int __init obdecho_init(void)
 	if (rc != 0)
 		goto failed_0;
 
-	rc = class_register_type(&echo_obd_ops, NULL, false,
-				 LUSTRE_ECHO_NAME, &echo_srv_type);
+	rc = class_register_type(&echo_srv_type);
 	if (rc != 0)
 		goto failed_1;
 # endif
 
 	rc = lu_kmem_init(echo_caches);
 	if (rc == 0) {
-		rc = class_register_type(&echo_client_obd_ops, NULL, false,
-					 LUSTRE_ECHO_CLIENT_NAME,
-					 &echo_device_type);
+		rc = class_register_type(&echo_device_type);
 		if (rc)
 			lu_kmem_fini(echo_caches);
 	}
@@ -2599,7 +2597,7 @@ static int __init obdecho_init(void)
 	if (rc == 0)
 		RETURN(0);
 
-	class_unregister_type(LUSTRE_ECHO_NAME);
+	class_unregister_type(&echo_srv_type);
 failed_1:
 	echo_persistent_pages_fini();
 failed_0:
@@ -2609,11 +2607,11 @@ failed_0:
 
 static void __exit obdecho_exit(void)
 {
-	class_unregister_type(LUSTRE_ECHO_CLIENT_NAME);
+	class_unregister_type(&echo_device_type);
 	lu_kmem_fini(echo_caches);
 
 #ifdef HAVE_SERVER_SUPPORT
-	class_unregister_type(LUSTRE_ECHO_NAME);
+	class_unregister_type(&echo_srv_type);
 	echo_persistent_pages_fini();
 #endif
 }

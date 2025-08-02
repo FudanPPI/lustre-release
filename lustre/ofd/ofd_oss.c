@@ -429,18 +429,19 @@ static const struct lu_device_type_operations oss_type_ops = {
 	.ldto_device_init	= oss_device_init,
 };
 
-static struct lu_device_type oss_device_type = {
-	.ldt_tags     = LU_DEVICE_MISC,
-	.ldt_name     = LUSTRE_OSS_NAME,
-	.ldt_ops      = &oss_type_ops,
-	.ldt_ctx_tags = LCT_LOCAL
-};
-
 /* use obd ops to offer management infrastructure */
 static const struct obd_ops oss_obd_ops = {
 	.o_owner        = THIS_MODULE,
 	.o_health_check = oss_health_check,
 	.o_iocontrol    = oss_iocontrol,
+};
+
+static struct lu_device_type oss_device_type = {
+	.ldt_tags     = LU_DEVICE_MISC,
+	.ldt_name     = LUSTRE_OSS_NAME,
+	.ldt_ops      = &oss_type_ops,
+	.ldt_obd_ops  = &oss_obd_ops,
+	.ldt_ctx_tags = LCT_LOCAL
 };
 
 int oss_mod_init(void)
@@ -452,14 +453,12 @@ int oss_mod_init(void)
 	if (rc)
 		RETURN(rc);
 
-	rc = class_register_type(&oss_obd_ops, NULL, false,
-				 LUSTRE_OSS_NAME,
-				 &oss_device_type);
+	rc = class_register_type(&oss_device_type);
 
 	RETURN(rc);
 }
 
 void oss_mod_exit(void)
 {
-	class_unregister_type(LUSTRE_OSS_NAME);
+	class_unregister_type(&oss_device_type);
 }

@@ -396,13 +396,6 @@ static const struct lu_device_type_operations lwp_device_type_ops = {
 	.ldto_device_fini	= lwp_device_fini
 };
 
-struct lu_device_type lwp_device_type = {
-	.ldt_tags     = LU_DEVICE_MISC,
-	.ldt_name     = LUSTRE_LWP_NAME,
-	.ldt_ops      = &lwp_device_type_ops,
-	.ldt_ctx_tags = LCT_MD_THREAD
-};
-
 static int lwp_notify_main(void *args)
 {
 	struct obd_export	*exp = (struct obd_export *)args;
@@ -631,4 +624,12 @@ const struct obd_ops lwp_obd_device_ops = {
 	.o_disconnect	= lwp_obd_disconnect,
 	.o_import_event	= lwp_import_event,
 	.o_set_info_async   = lwp_set_info_async,
+};
+
+struct lu_device_type lwp_device_type = {
+	.ldt_tags     = LU_DEVICE_MISC,
+	.ldt_name     = LUSTRE_LWP_NAME,
+	.ldt_ops      = &lwp_device_type_ops,
+	.ldt_obd_ops  = &lwp_obd_device_ops,
+	.ldt_ctx_tags = LCT_MD_THREAD
 };

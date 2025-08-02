@@ -2378,27 +2378,26 @@ static const struct lu_device_type_operations llog_test_type_ops = {
 	.ldto_device_fini	= llog_test_device_fini
 };
 
-static struct lu_device_type llog_test_device_type = {
-	.ldt_tags     = LU_DEVICE_MISC,
-	.ldt_name     = LUSTRE_TEST_LLOG_DEVICE,
-	.ldt_ops      = &llog_test_type_ops,
-	.ldt_ctx_tags = LCT_LOCAL
-};
-
 static const struct obd_ops llog_obd_ops = {
 	.o_owner       = THIS_MODULE,
 };
 
+static struct lu_device_type llog_test_device_type = {
+	.ldt_tags     = LU_DEVICE_MISC,
+	.ldt_name     = LUSTRE_TEST_LLOG_DEVICE,
+	.ldt_ops      = &llog_test_type_ops,
+	.ldt_obd_ops  = &llog_obd_ops,
+	.ldt_ctx_tags = LCT_LOCAL
+};
+
 static int __init llog_test_init(void)
 {
-	return class_register_type(&llog_obd_ops, NULL, false,
-				   LUSTRE_TEST_LLOG_DEVICE,
-				   &llog_test_device_type);
+	return class_register_type(&llog_test_device_type);
 }
 
 static void __exit llog_test_exit(void)
 {
-	class_unregister_type(LUSTRE_TEST_LLOG_DEVICE);
+	class_unregister_type(&llog_test_device_type);
 }
 
 MODULE_AUTHOR("OpenSFS, Inc. <http://www.lustre.org/>");

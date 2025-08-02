@@ -3127,7 +3127,7 @@ mdd_layout_instantiate_component(const struct lu_env *env,
 
 	ENTRY;
 
-	if (mlc->mlc_opc != MD_LAYOUT_WRITE)
+	if (mlc->mlc_opc != MD_LAYOUT_WRITE && mlc->mlc_opc != MD_LAYOUT_RESYNC)
 		RETURN(-ENOTSUPP);
 
 	rc = mdd_declare_layout_change(env, mdd, obj, mlc, handle);

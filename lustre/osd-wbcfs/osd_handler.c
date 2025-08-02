@@ -469,9 +469,13 @@ static int __osd_device_init(const struct lu_env *env, struct osd_device *osd,
 	if (rc)
 		GOTO(out, rc);
 
-	rc = lu_site_init(&osd->od_site, ld);
+	rc = osd_procfs_init(osd, osd->od_svname);
 	if (rc)
 		GOTO(out_mnt, rc);
+
+	rc = lu_site_init(&osd->od_site, ld);
+	if (rc)
+		GOTO(out_procfs, rc);
 	osd->od_site.ls_bottom_dev = ld;
 
 	rc = lu_site_init_finish(&osd->od_site);
@@ -482,6 +486,8 @@ static int __osd_device_init(const struct lu_env *env, struct osd_device *osd,
 
 out_site:
 	lu_site_fini(&osd->od_site);
+out_procfs:
+	osd_procfs_fini(osd);
 out_mnt:
 	osd_umount(env, osd);
 out:
@@ -533,6 +539,7 @@ static struct lu_device *osd_device_free(const struct lu_env *env,
 
 	lu_site_fini(&osd->od_site);
 	dt_device_fini(&osd->od_dt_dev);
+	osd_procfs_fini(osd);
 	OBD_FREE_PTR(osd);
 
 	RETURN(NULL);
@@ -561,13 +568,6 @@ static const struct lu_device_type_operations osd_device_type_ops = {
 	.ldto_device_free	= osd_device_free,
 	.ldto_device_init	= osd_device_init,
 	.ldto_device_fini	= osd_device_fini
-};
-
-static struct lu_device_type osd_device_type = {
-	.ldt_tags	= LU_DEVICE_DT,
-	.ldt_name	= LUSTRE_OSD_WBCFS_NAME,
-	.ldt_ops	= &osd_device_type_ops,
-	.ldt_ctx_tags	= LCT_LOCAL
 };
 
 /* We use exports to track all osd users. */
@@ -630,6 +630,15 @@ static const struct obd_ops osd_obd_device_ops = {
 	.o_health_check = osd_health_check,
 };
 
+static struct lu_device_type osd_device_type = {
+	.ldt_tags	= LU_DEVICE_DT,
+	.ldt_name	= LUSTRE_OSD_WBCFS_NAME,
+	.ldt_ops	= &osd_device_type_ops,
+	.ldt_obd_ops    = &osd_obd_device_ops,
+	.ldt_enable_proc = true,
+	.ldt_ctx_tags	= LCT_LOCAL
+};
+
 static int __init osd_init(void)
 {
 	int rc;
@@ -646,8 +655,7 @@ static int __init osd_init(void)
 	if (rc)
 		GOTO(out_kmem, rc);
 
-	rc = class_register_type(&osd_obd_device_ops, NULL, true,
-				 LUSTRE_OSD_WBCFS_NAME, &osd_device_type);
+	rc = class_register_type(&osd_device_type);
 	if (rc)
 		GOTO(out_memfs, rc);
 
@@ -671,7 +679,7 @@ out_kmem:
 static void __exit osd_exit(void)
 {
 	cancel_work_sync(&flush_fput);
-	class_unregister_type(LUSTRE_OSD_WBCFS_NAME);
+	class_unregister_type(&osd_device_type);
 	memfs_fini();
 	lu_kmem_fini(wbcfs_caches);
 }

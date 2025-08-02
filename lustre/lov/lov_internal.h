@@ -33,6 +33,11 @@ struct lov_stripe_md_entry {
 	u64			lsme_timestamp;
 	union {
 		struct { /* For stripe objects */
+			/* EC component */
+			u8	lsme_dstripe_count;
+			u8	lsme_cstripe_count;
+			/* Data component */
+			struct ost_id		lsme_oi;
 			u32	lsme_stripe_size;
 			u16	lsme_stripe_count;
 			u16	lsme_layout_gen;
@@ -98,6 +103,16 @@ struct lov_stripe_md {
 };
 
 #define lsm_foreign(lsm) (lsm->lsm_entries[0])
+
+static inline bool lsme_is_parity(const struct lov_stripe_md_entry *lsme)
+{
+	return lsme->lsme_flags & LCME_FL_PARITY;
+}
+
+static inline bool lsm_entry_is_parity(const struct lov_stripe_md *lsm, int index)
+{
+	return lsme_is_parity(lsm->lsm_entries[index]);
+}
 
 static inline bool lsme_is_foreign(const struct lov_stripe_md_entry *lsme)
 {
@@ -297,6 +312,8 @@ int lov_process_config_base(struct obd_device *obd, struct lustre_cfg *lcfg,
 int lov_del_target(struct obd_device *obd, u32 index,
 		   struct obd_uuid *uuidp, int gen);
 
+extern struct obd_ops lov_obd_ops;
+
 /* lov_pack.c */
 ssize_t lov_lsm_pack(const struct lov_stripe_md *lsm, void *buf,
 		     size_t buf_size);
@@ -336,7 +353,7 @@ static inline bool lov_oinfo_is_dummy(const struct lov_oinfo *loi)
 	if (unlikely(loi->loi_oi.oi.oi_id == 0 &&
 		     loi->loi_oi.oi.oi_seq == 0 &&
 		     loi->loi_ost_idx == 0 &&
-		     loi->loi_ost_gen == 0))
+		     loi->loi_comp_id == 0))
 		return true;
 
 	return false;

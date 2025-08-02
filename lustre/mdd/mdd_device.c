@@ -131,6 +131,13 @@ static int mdd_init0(const struct lu_env *env, struct mdd_device *mdd,
 	mdd->mdd_cl.mc_deniednext = 60; /* 60 secs by default */
 	mdd->mdd_cl.mc_enable_shard_pfid = false; /* master pFID by default */
 
+	/* Initialize changelog spinlocks early to avoid "spinlock bad magic"
+	 * errors during cleanup if mdd_changelog_init() is never called due to
+	 * early failures (e.g., OBD_FAIL_MDS_FS_SETUP injection).
+	 */
+	spin_lock_init(&mdd->mdd_cl.mc_lock);
+	spin_lock_init(&mdd->mdd_cl.mc_user_lock);
+
 	dev = lustre_cfg_string(lcfg, 0);
 	if (dev == NULL)
 		RETURN(rc);
@@ -650,9 +657,7 @@ static int mdd_changelog_init(const struct lu_env *env, struct mdd_device *mdd)
 	int			 rc;
 
 	mdd->mdd_cl.mc_index = 0;
-	spin_lock_init(&mdd->mdd_cl.mc_lock);
 	mdd->mdd_cl.mc_starttime = ktime_get();
-	spin_lock_init(&mdd->mdd_cl.mc_user_lock);
 	mdd->mdd_cl.mc_lastuser = 0;
 
 	/* ensure a GC check will, and a thread run may, occur upon start */
@@ -2347,6 +2352,7 @@ static struct lu_device_type mdd_device_type = {
 	.ldt_tags     = LU_DEVICE_MD,
 	.ldt_name     = LUSTRE_MDD_NAME,
 	.ldt_ops      = &mdd_device_type_ops,
+	.ldt_obd_ops  = &mdd_obd_device_ops,
 	.ldt_ctx_tags = LCT_MD_THREAD
 };
 
@@ -2413,8 +2419,7 @@ static int __init mdd_init(void)
 	changelog_orig_logops = llog_common_cat_ops;
 	changelog_orig_logops.lop_write_rec = mdd_changelog_write_rec;
 
-	rc = class_register_type(&mdd_obd_device_ops, NULL, false,
-				 LUSTRE_MDD_NAME, &mdd_device_type);
+	rc = class_register_type(&mdd_device_type);
 	if (rc)
 		lu_kmem_fini(mdd_caches);
 	return rc;
@@ -2422,7 +2427,7 @@ static int __init mdd_init(void)
 
 static void __exit mdd_exit(void)
 {
-	class_unregister_type(LUSTRE_MDD_NAME);
+	class_unregister_type(&mdd_device_type);
 	lu_kmem_fini(mdd_caches);
 }
 

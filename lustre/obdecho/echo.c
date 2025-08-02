@@ -938,6 +938,7 @@ struct lu_device_type echo_srv_type = {
 	.ldt_tags = LU_DEVICE_DT,
 	.ldt_name = LUSTRE_ECHO_NAME,
 	.ldt_ops = &echo_srv_type_ops,
+	.ldt_obd_ops = &echo_obd_ops,
 	.ldt_ctx_tags = LCT_DT_THREAD,
 };
 

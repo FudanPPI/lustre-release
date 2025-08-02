@@ -56,6 +56,8 @@ struct lu_nid_range {
 	 */
 	struct list_head	 rn_nidlist;
 	struct rb_node		 rn_rb;
+	/* range tree where this NID range is located */
+	struct nodemap_range_tree *rn_tree;
 	/* sub ranges included in this NID range */
 	struct nodemap_range_tree rn_subtree;
 };
@@ -84,6 +86,8 @@ struct lu_nodemap_fileset_info {
 	const char	*nfi_fileset;
 	/* fileset read-only flag */
 	bool		nfi_ro;
+	/* fileset is alternate */
+	bool		nfi_alt;
 };
 
 struct lu_fileset_alt {
@@ -99,12 +103,17 @@ struct lu_fileset_alt {
 	struct rb_node	nfa_rb;
 };
 
-static inline enum nodemap_idx_type nm_idx_get_type(unsigned int id)
+static inline unsigned int nm_idx_get_type(unsigned int id)
 {
 	return id >> NM_TYPE_SHIFT;
 }
 
-static inline __u32 nm_idx_set_type(unsigned int id, enum nodemap_idx_type t)
+static inline unsigned int nm_idx_get_id(unsigned int id)
+{
+	return id & NM_TYPE_MASK;
+}
+
+static inline __u32 nm_idx_set_type(unsigned int id, unsigned int t)
 {
 	return (id & NM_TYPE_MASK) | (t << NM_TYPE_SHIFT);
 }
@@ -135,7 +144,7 @@ struct lu_nid_range *range_search(struct nodemap_config *config,
 struct lu_nid_range *range_find(struct nodemap_config *config,
 				const struct lnet_nid *start_nid,
 				const struct lnet_nid *end_nid,
-				u8 netmask);
+				u8 netmask, bool exact);
 void range_init_tree(void);
 struct lu_idmap *idmap_create(__u32 client_id, __u32 fs_id);
 struct lu_idmap *idmap_insert(enum nodemap_id_type id_type,
@@ -207,6 +216,10 @@ int nodemap_idx_fileset_add(const struct lu_nodemap *nodemap,
 int nodemap_idx_fileset_update(const struct lu_nodemap *nodemap,
 			       struct lu_nodemap_fileset_info *fset_info_old,
 			       struct lu_nodemap_fileset_info *fset_info_new);
+int nodemap_idx_fileset_update_header(
+	const struct lu_nodemap *nodemap,
+	struct lu_nodemap_fileset_info *fset_info_old,
+	struct lu_nodemap_fileset_info *fset_info_new);
 int nodemap_idx_fileset_del(const struct lu_nodemap *nodemap,
 			    struct lu_nodemap_fileset_info *fset_info);
 int nodemap_idx_fileset_clear(const struct lu_nodemap *nodemap,
@@ -221,8 +234,10 @@ int nodemap_idx_idmap_del(const struct lu_nodemap *nodemap,
 			  enum nodemap_id_type id_type,
 			  const __u32 map[2]);
 int nodemap_idx_range_add(struct lu_nodemap *nodemap,
+			  enum nm_range_type_bits type,
 			  const struct lu_nid_range *range);
 int nodemap_idx_range_del(struct lu_nodemap *nodemap,
+			  enum nm_range_type_bits type,
 			  const struct lu_nid_range *range);
 int nodemap_idx_nodemap_activate(bool value);
 int nodemap_index_read(struct lu_env *env, struct nm_config_file *ncf,

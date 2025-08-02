@@ -8398,6 +8398,8 @@ static struct lu_device_type mdt_device_type = {
 	.ldt_tags     = LU_DEVICE_MD,
 	.ldt_name     = LUSTRE_MDT_NAME,
 	.ldt_ops      = &mdt_device_type_ops,
+	.ldt_obd_ops  = &mdt_obd_device_ops,
+	.ldt_enable_proc = true,
 	.ldt_ctx_tags = LCT_MD_THREAD
 };
 
@@ -8422,8 +8424,7 @@ static int __init mdt_init(void)
 	if (rc)
 		GOTO(lu_fini, rc);
 
-	rc = class_register_type(&mdt_obd_device_ops, NULL, true,
-				 LUSTRE_MDT_NAME, &mdt_device_type);
+	rc = class_register_type(&mdt_device_type);
 	if (rc)
 		GOTO(mds_fini, rc);
 lu_fini:
@@ -8437,7 +8438,7 @@ mds_fini:
 
 static void __exit mdt_exit(void)
 {
-	class_unregister_type(LUSTRE_MDT_NAME);
+	class_unregister_type(&mdt_device_type);
 	mds_mod_exit();
 	lu_kmem_fini(mdt_caches);
 }

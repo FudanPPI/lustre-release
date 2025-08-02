@@ -81,27 +81,26 @@ static const struct lu_device_type_operations obd_test_type_ops = {
 	.ldto_device_fini	= obd_test_device_fini
 };
 
-static struct lu_device_type obd_test_device_type = {
-	.ldt_tags     = LU_DEVICE_MISC,
-	.ldt_name     = LUSTRE_TEST_OBD_DEVICE,
-	.ldt_ops      = &obd_test_type_ops,
-	.ldt_ctx_tags = LCT_LOCAL
-};
-
 static const struct obd_ops obd_test_obd_ops = {
 	.o_owner       = THIS_MODULE
 };
 
+static struct lu_device_type obd_test_device_type = {
+	.ldt_tags     = LU_DEVICE_MISC,
+	.ldt_name     = LUSTRE_TEST_OBD_DEVICE,
+	.ldt_ops      = &obd_test_type_ops,
+	.ldt_obd_ops  = &obd_test_obd_ops,
+	.ldt_ctx_tags = LCT_LOCAL
+};
+
 static int __init obd_test_init(void)
 {
-	return class_register_type(&obd_test_obd_ops, NULL, false,
-				   LUSTRE_TEST_OBD_DEVICE,
-				   &obd_test_device_type);
+	return class_register_type(&obd_test_device_type);
 }
 
 static void __exit obd_test_exit(void)
 {
-	class_unregister_type("obd_test");
+	class_unregister_type(&obd_test_device_type);
 }
 
 MODULE_AUTHOR("Amazon, Inc. <timday@amazon.com>");

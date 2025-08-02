@@ -113,7 +113,7 @@ static struct ll_sb_info *ll_init_sbi(struct lustre_sb_info *lsi)
 
 	si_meminfo(&si);
 	pages = si.totalram - si.totalhigh;
-	lru_page_max = pages / 2;
+	lru_page_max = pages; // / 2;
 
 	sbi->ll_ra_info.ra_async_max_active = ll_get_ra_async_max_active();
 	sbi->ll_ra_info.ll_readahead_wq =
@@ -387,7 +387,7 @@ static int client_common_fill_super(struct super_block *sb, char *md, char *dt)
 	data->ocd_connect_flags2 = OBD_CONNECT2_DIR_MIGRATE |
 				   OBD_CONNECT2_SUM_STATFS |
 				   OBD_CONNECT2_OVERSTRIPING |
-				   OBD_CONNECT2_FLR |
+				   OBD_CONNECT2_FLR | OBD_CONNECT2_FLR_EC |
 				   OBD_CONNECT2_LOCK_CONVERT |
 				   OBD_CONNECT2_ARCHIVE_ID_ARRAY |
 				   OBD_CONNECT2_INC_XID |
@@ -448,6 +448,7 @@ static int client_common_fill_super(struct super_block *sb, char *md, char *dt)
 #if defined(CONFIG_SECURITY)
 	data->ocd_connect_flags2 |= OBD_CONNECT2_SELINUX_POLICY;
 #endif
+	data->ocd_connect_flags2 |= OBD_CONNECT2_FLR_EC;
 
 	data->ocd_brw_size = MD_MAX_BRW_SIZE;
 

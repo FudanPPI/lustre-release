@@ -37,9 +37,17 @@ struct osc_async_rc {
 };
 
 struct lov_oinfo {                 /* per-stripe data structure */
-	struct		ost_id loi_oi;/* object ID/Sequence on the target OST */
-	int		loi_ost_idx;/* OST stripe index in lov_tgt_desc->tgts */
-	int		loi_ost_gen;/* generation of this loi_ost_idx */
+	/* object ID/Sequence on the target OST */
+	struct		ost_id loi_oi;
+	/* OST stripe index in lov_tgt_desc->tgts */
+	int		loi_ost_idx;
+	/* For parity we report what component (lcme_id) used to
+	 * generate parity. The highest bit can be used to mark
+	 * if its stale. Using that info we can avoid recalculating
+	 * all the parity for the EC component mapped to specific
+	 * lcme_id.
+	 */
+	int		loi_comp_id;
 
 	unsigned long	loi_kms_valid:1;
 	__u64		loi_kms; /* known minimum size */

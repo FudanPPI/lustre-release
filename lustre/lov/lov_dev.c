@@ -676,6 +676,8 @@ struct lu_device_type lov_device_type = {
 	.ldt_tags     = LU_DEVICE_CL,
 	.ldt_name     = LUSTRE_LOV_NAME,
 	.ldt_ops      = &lov_device_type_ops,
+	.ldt_obd_ops  = &lov_obd_ops,
+	.ldt_enable_proc = true,
 	.ldt_ctx_tags = LCT_CL_THREAD
 };
 

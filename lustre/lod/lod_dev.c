@@ -2370,13 +2370,6 @@ static const struct lu_device_type_operations lod_device_type_ops = {
 	.ldto_device_fini	= lod_device_fini
 };
 
-static struct lu_device_type lod_device_type = {
-	.ldt_tags     = LU_DEVICE_DT,
-	.ldt_name     = LUSTRE_LOD_NAME,
-	.ldt_ops      = &lod_device_type_ops,
-	.ldt_ctx_tags = LCT_MD_THREAD,
-};
-
 /**
  * lod_obd_get_info() - Implementation of obd_ops::o_get_info() for LOD
  * @env: LU environment provided by the caller
@@ -2783,6 +2776,15 @@ static const struct obd_ops lod_obd_device_ops = {
 	.o_iocontrol	= lod_iocontrol,
 };
 
+static struct lu_device_type lod_device_type = {
+	.ldt_tags     = LU_DEVICE_DT,
+	.ldt_name     = LUSTRE_LOD_NAME,
+	.ldt_ops      = &lod_device_type_ops,
+	.ldt_obd_ops  = &lod_obd_device_ops,
+	.ldt_enable_proc = true,
+	.ldt_ctx_tags = LCT_MD_THREAD,
+};
+
 static int __init lod_init(void)
 {
 	struct obd_type *sym;
@@ -2796,8 +2798,7 @@ static int __init lod_init(void)
 	if (rc)
 		return rc;
 
-	rc = class_register_type(&lod_obd_device_ops, NULL, true,
-				 LUSTRE_LOD_NAME, &lod_device_type);
+	rc = class_register_type(&lod_device_type);
 	if (rc) {
 		lu_kmem_fini(lod_caches);
 		return rc;
@@ -2830,7 +2831,7 @@ static void __exit lod_exit(void)
 		kobject_put(&sym->typ_kobj);
 	}
 
-	class_unregister_type(LUSTRE_LOD_NAME);
+	class_unregister_type(&lod_device_type);
 	lu_kmem_fini(lod_caches);
 }
 

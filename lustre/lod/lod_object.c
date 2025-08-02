@@ -7500,9 +7500,12 @@ static bool lod_is_instantiation_needed(struct lod_layout_component *comp)
  * * %negative errno on error
  */
 static int lod_declare_update_plain(const struct lu_env *env,
-		struct lod_object *lo, struct layout_intent *layout,
-		const struct lu_buf *buf, struct thandle *th)
+				    struct lod_object *lo,
+				    struct md_layout_change *mlc,
+				    struct thandle *th)
 {
+	struct layout_intent *layout = mlc->mlc_intent;
+	const struct lu_buf *buf = &mlc->mlc_buf;
 	struct lod_thread_info *info = lod_env_info(env);
 	struct lod_device *d = lu2lod_dev(lo->ldo_obj.do_lu.lo_dev);
 	struct lod_layout_component *lod_comp;
@@ -7513,6 +7516,29 @@ static int lod_declare_update_plain(const struct lu_env *env,
 	ENTRY;
 
 	LASSERT(lo->ldo_flr_state == LCM_FL_NONE);
+
+	/* MD_LAYOUT_RESYNC is to instantiate stale components to prepare
+	 * resync write, for plain EC layout, stale parity components have
+	 * been instntiated during MD_LAYOUT_WRITE intent.
+	 */
+	if (mlc->mlc_opc == MD_LAYOUT_RESYNC) {
+		struct lu_attr *layout_attr = &info->lti_layout_attr;
+
+		LASSERT(lo->ldo_ec_count > 0);
+
+		lo->ldo_flr_state = LCM_FL_SYNC_PENDING;
+		lod_obj_inc_layout_gen(lo);
+
+		layout_attr->la_valid = LA_LAYOUT_VERSION;
+		layout_attr->la_layout_version = LU_LAYOUT_RESYNC;
+		rc = lod_declare_attr_set(env, &lo->ldo_obj, layout_attr, th);
+		if (rc) {
+			lod_striping_free(env, lo);
+			RETURN(rc);
+		}
+
+		RETURN(0);
+	}
 
 	/*
 	 * In case the client is passing lovea, which only happens during
@@ -7557,7 +7583,7 @@ static int lod_declare_update_plain(const struct lu_env *env,
 
 	/* Make sure defined layout covers the requested write range. */
 	lod_comp = &lo->ldo_comp_entries[lo->ldo_comp_cnt - 1];
-	if (lo->ldo_comp_cnt > 1 &&
+	if (lo->ldo_comp_cnt > 1 && !lod_comp_parity(lod_comp) &&
 	    lod_comp->llc_extent.e_end != OBD_OBJECT_EOF &&
 	    lod_comp->llc_extent.e_end < layout->lai_extent.e_end) {
 		CDEBUG_LIMIT(replay ? D_ERROR : D_LAYOUT,
@@ -7587,6 +7613,12 @@ static int lod_declare_update_plain(const struct lu_env *env,
 	 */
 	for (i = 0; i < lo->ldo_comp_cnt; i++) {
 		lod_comp = &lo->ldo_comp_entries[i];
+
+		/* stale parity components */
+		if (lod_comp_parity(lod_comp)) {
+			lod_comp->llc_flags |= LCME_FL_STALE;
+			continue;
+		}
 
 		if (lod_comp->llc_extent.e_start >= layout->lai_extent.e_end)
 			break;
@@ -7701,6 +7733,10 @@ restart:
 					lod_comp->llc_foreign_flags |= HS_DIRTY;
 			}
 		}
+
+		/* stale the parity components in the primary mirror */
+		if (lod_comp_parity(pri_comp))
+			pri_comp->llc_flags |= LCME_FL_STALE;
 	}
 
 	RETURN(rc);
@@ -7810,7 +7846,9 @@ static int lod_primary_pick(const struct lu_env *env, struct lod_object *lo,
 
 		/* check the availability of OSTs */
 		lod_foreach_mirror_comp(lod_comp, lo, index) {
-			if (!lod_comp_inited(lod_comp) || !lod_comp->llc_stripe)
+			if (!lod_comp_inited(lod_comp) ||
+			    lod_comp_parity(lod_comp) ||
+			    !lod_comp->llc_stripe)
 				continue;
 
 			for (j = 0; j < lod_comp->llc_stripe_count; j++) {
@@ -7909,9 +7947,10 @@ static int lod_prepare_resync(const struct lu_env *env, struct lod_object *lo,
 			continue;
 
 		lod_foreach_mirror_comp(lod_comp, lo, i) {
-			if (!lu_extent_is_overlapped(extent,
-						&lod_comp->llc_extent))
-				break;
+			if (!lod_comp_parity(lod_comp) &&
+			    !lu_extent_is_overlapped(extent,
+						     &lod_comp->llc_extent))
+				continue;
 
 			need_sync++;
 
@@ -8573,8 +8612,15 @@ static int lod_declare_update_sync_pending(const struct lu_env *env,
 		CDEBUG(D_LAYOUT, DFID": cocurrent write to sync pending\n",
 		       PFID(lod_object_fid(lo)));
 
-		lo->ldo_flr_state = LCM_FL_WRITE_PENDING;
-		return lod_declare_update_write_pending(env, lo, mlc, th);
+		if (lo->ldo_mirror_count > 0) {
+			lo->ldo_flr_state = LCM_FL_WRITE_PENDING;
+			return lod_declare_update_write_pending(env, lo, mlc,
+								th);
+		} else {
+			/* plain EC file */
+			lo->ldo_flr_state = LCM_FL_NONE;
+			return lod_declare_update_plain(env, lo, mlc, th);
+		}
 	}
 
 	/* MD_LAYOUT_RESYNC_DONE */
@@ -8625,7 +8671,10 @@ static int lod_declare_update_sync_pending(const struct lu_env *env,
 	       PFID(lod_object_fid(lo)),
 	       sync_components, resync_components, mlc->mlc_resync_count);
 
-	lo->ldo_flr_state = LCM_FL_RDONLY;
+	if (lo->ldo_mirror_count > 0)
+		lo->ldo_flr_state = LCM_FL_RDONLY;
+	else
+		lo->ldo_flr_state = LCM_FL_NONE;
 	lod_obj_inc_layout_gen(lo);
 
 	layout_attr->la_valid = LA_LAYOUT_VERSION;
@@ -9319,8 +9368,7 @@ static int lod_declare_layout_change(const struct lu_env *env,
 
 	switch (lo->ldo_flr_state) {
 	case LCM_FL_NONE:
-		rc = lod_declare_update_plain(env, lo, mlc->mlc_intent,
-					      &mlc->mlc_buf, th);
+		rc = lod_declare_update_plain(env, lo, mlc, th);
 		break;
 	case LCM_FL_RDONLY:
 		rc = lod_declare_update_rdonly(env, lo, mlc, th);

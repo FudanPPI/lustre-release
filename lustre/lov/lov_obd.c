@@ -1352,7 +1352,7 @@ static int lov_quotactl(struct obd_device *obd, struct obd_export *exp,
 	RETURN(rc);
 }
 
-static const struct obd_ops lov_obd_ops = {
+struct obd_ops lov_obd_ops = {
 	.o_owner		= THIS_MODULE,
 	.o_connect		= lov_connect,
 	.o_disconnect		= lov_disconnect,
@@ -1396,8 +1396,7 @@ static int __init lov_init(void)
 		return -ENOMEM;
 	}
 
-	rc = class_register_type(&lov_obd_ops, NULL, true,
-				 LUSTRE_LOV_NAME, &lov_device_type);
+	rc = class_register_type(&lov_device_type);
 	if (rc) {
 		kmem_cache_destroy(lov_oinfo_slab);
 		lu_kmem_fini(lov_caches);
@@ -1408,7 +1407,7 @@ static int __init lov_init(void)
 
 static void __exit lov_exit(void)
 {
-	class_unregister_type(LUSTRE_LOV_NAME);
+	class_unregister_type(&lov_device_type);
 	kmem_cache_destroy(lov_oinfo_slab);
 	lu_kmem_fini(lov_caches);
 }

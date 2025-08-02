@@ -209,11 +209,12 @@ EXPORT_SYMBOL(class_add_symlinks);
 
 #define CLASS_MAX_NAME 1024
 
-int class_register_type(const struct obd_ops *dt_ops,
-			const struct md_ops *md_ops,
-			bool enable_proc,
-			const char *name, struct lu_device_type *ldt)
+int class_register_type(struct lu_device_type *ldt)
 {
+	const struct obd_ops *dt_ops = ldt->ldt_obd_ops;
+	const struct md_ops *md_ops = ldt->ldt_md_ops;
+	bool enable_proc = ldt->ldt_enable_proc;
+	char *name = ldt->ldt_name;
 	struct obd_type *type;
 	int rc;
 
@@ -236,7 +237,7 @@ int class_register_type(const struct obd_ops *dt_ops,
 	if (type == NULL)
 		RETURN(-ENOMEM);
 
-	type->typ_lu = ldt ? OBD_LU_TYPE_SETUP : NULL;
+	type->typ_lu = OBD_LU_TYPE_SETUP;
 	type->typ_kobj.kset = lustre_kset;
 	kobject_init(&type->typ_kobj, &class_ktype);
 #ifdef HAVE_SERVER_SUPPORT
@@ -270,16 +271,15 @@ dir_exist:
 	rc = kobject_add(&type->typ_kobj, &lustre_kset->kobj, "%s", name);
 	if (rc)
 		GOTO(failed, rc);
+
 #ifdef HAVE_SERVER_SUPPORT
 setup_ldt:
 #endif
-	if (ldt) {
-		rc = lu_device_type_init(ldt);
-		smp_store_release(&type->typ_lu, rc ? NULL : ldt);
-		wake_up_var(&type->typ_lu);
-		if (rc)
-			GOTO(failed, rc);
-	}
+	rc = lu_device_type_init(ldt);
+	smp_store_release(&type->typ_lu, rc ? NULL : ldt);
+	wake_up_var(&type->typ_lu);
+	if (rc)
+		GOTO(failed, rc);
 
 	RETURN(0);
 
@@ -290,8 +290,9 @@ failed:
 }
 EXPORT_SYMBOL(class_register_type);
 
-int class_unregister_type(const char *name)
+int class_unregister_type(struct lu_device_type *ldt)
 {
+	char *name = ldt->ldt_name;
 	struct obd_type *type = class_search_type(name);
 	int rc = 0;
 

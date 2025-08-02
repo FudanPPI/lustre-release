@@ -265,6 +265,9 @@ static int lov_io_mirror_write_intent(struct lov_io *lio,
 
 	lov_foreach_mirror_layout_entry(obj, lle, primary) {
 		LASSERT(lle->lle_valid);
+		if (lsme_is_parity(lle->lle_lsme))
+			continue;
+
 		if (!lu_extent_is_overlapped(ext, lle->lle_extent))
 			continue;
 
@@ -287,6 +290,9 @@ static int lov_io_mirror_write_intent(struct lov_io *lio,
 
 		lov_foreach_mirror_layout_entry(obj, lle, lre) {
 			if (!lle->lle_valid)
+				continue;
+
+			if (lsme_is_parity(lle->lle_lsme))
 				continue;
 
 			if (lu_extent_is_overlapped(ext, lle->lle_extent)) {
@@ -422,6 +428,9 @@ static int lov_io_mirror_init(struct lov_io *lio, struct lov_object *obj,
 		lov_foreach_mirror_layout_entry(obj, lle, lre) {
 			if (!lle->lle_valid)
 				continue;
+
+			if (lsme_is_parity(lle->lle_lsme))
+				break;
 
 			if (lu_extent_is_overlapped(&ext, lle->lle_extent)) {
 				found = true;
@@ -630,6 +639,9 @@ static int lov_io_slice_init(struct lov_io *lio,
 
 	index = 0;
 	lov_foreach_io_layout(index, lio, &io->ci_write_intent) {
+		if (lsm_entry_is_parity(obj->lo_lsm, index))
+			continue;
+
 		if (!lsm_entry_inited(obj->lo_lsm, index)) {
 			io->ci_need_write_intent = 1;
 			break;
@@ -842,8 +854,8 @@ static int lov_io_iter_init(const struct lu_env *env,
 	}
 
 	lov_foreach_io_layout(index, lio, &ext) {
-		struct lov_layout_entry *le = lov_entry(lio->lis_object, index);
-		struct lov_layout_raid0 *r0 = &le->lle_raid0;
+		struct lov_layout_entry *le;
+		struct lov_layout_raid0 *r0;
 		u64 start;
 		u64 end;
 		int stripe;
@@ -862,15 +874,18 @@ static int lov_io_iter_init(const struct lu_env *env,
 			continue;
 		}
 
-		if (lsm_entry_is_foreign(lsm, index))
+		if (lsm_entry_is_parity(lsm, index) ||
+		    lsm_entry_is_foreign(lsm, index))
 			continue;
 
+		le = lov_entry(lio->lis_object, index);
 		if (!le->lle_valid && !ios->cis_io->ci_designated_mirror) {
 			CERROR("I/O to invalid component: %d, mirror: %d\n",
 			       index, lio->lis_mirror_index);
 			RETURN(-EIO);
 		}
 
+		r0 = &le->lle_raid0;
 		for (stripe = 0; stripe < r0->lo_nr; stripe++) {
 			if (!lov_stripe_intersects(lsm, index, stripe,
 						   &ext, &start, &end))
@@ -993,11 +1008,13 @@ static int lov_io_rw_iter_init(const struct lu_env *env,
 		RETURN(-ENODATA);
 	}
 
+	lse = lov_lse(lio->lis_object, index);
+	if (lsme_is_parity(lse))
+		RETURN(-EINVAL);
+
 	if (!lov_entry(lio->lis_object, index)->lle_valid &&
 	    !io->ci_designated_mirror)
 		RETURN(io->ci_type == CIT_READ ? -EAGAIN : -EIO);
-
-	lse = lov_lse(lio->lis_object, index);
 
 	if (lsme_is_foreign(lse))
 		RETURN(-EINVAL);
@@ -1043,9 +1060,15 @@ static int lov_io_setattr_iter_init(const struct lu_env *env,
 	ENTRY;
 
 	if (cl_io_is_trunc(io) && lio->lis_pos > 0) {
+		struct lov_stripe_md_entry *lse;
+
 		index = lov_io_layout_at(lio, lio->lis_pos - 1);
 		/* no entry found for such offset */
 		if (index < 0)
+			RETURN(io->ci_result = -ENODATA);
+
+		lse = lov_lse(lio->lis_object, index);
+		if (lsme_is_parity(lse))
 			RETURN(io->ci_result = -ENODATA);
 	}
 
@@ -1284,15 +1307,17 @@ static int lov_io_lru_reserve(const struct lu_env *env,
 	ext.e_start = pos;
 	ext.e_end = pos + bytes;
 	lov_foreach_io_layout(index, lio, &ext) {
-		struct lov_layout_entry *le = lov_entry(lio->lis_object, index);
-		struct lov_layout_raid0 *r0 = &le->lle_raid0;
+		struct lov_layout_entry *le;
+		struct lov_layout_raid0 *r0;
 		u64 start;
 		u64 end;
 		int stripe;
 
-		if (!lsm_entry_inited(lsm, index))
+		if (!lsm_entry_inited(lsm, index) ||
+		    lsm_entry_is_parity(lsm, index))
 			continue;
 
+		le = lov_entry(lio->lis_object, index);
 		if (!le->lle_valid && !ios->cis_io->ci_designated_mirror) {
 			CERROR(DFID": I/O to invalid component: %d, mirror: %d\n",
 			       PFID(lu_object_fid(lov2lu(lio->lis_object))),
@@ -1300,6 +1325,7 @@ static int lov_io_lru_reserve(const struct lu_env *env,
 			RETURN(-EIO);
 		}
 
+		r0 = &le->lle_raid0;
 		for (stripe = 0; stripe < r0->lo_nr; stripe++) {
 			if (!lov_stripe_intersects(lsm, index, stripe,
 						   &ext, &start, &end))
@@ -2047,10 +2073,11 @@ bool lov_io_layout_at_confirm(struct lov_io *lio, int entry, __u64 offset)
 		return true;
 	return false;
 }
+
 /**
  * Return the index in composite:lo_entries by the file offset
  */
-int lov_io_layout_at(struct lov_io *lio, __u64 offset)
+int lov_io_layout_at(struct lov_io *lio, u64 offset)
 {
 	struct lov_object *lov = lio->lis_object;
 	struct lov_layout_composite *comp = &lov->u.composite;
@@ -2078,6 +2105,9 @@ int lov_io_layout_at(struct lov_io *lio, __u64 offset)
 		struct lov_layout_entry *lle = lov_entry(lov, i);
 
 		LASSERT(!lsme_is_foreign(lle->lle_lsme));
+
+		if (lsme_is_parity(lle->lle_lsme))
+			continue;
 
 		if ((offset >= lle->lle_extent->e_start &&
 		     offset < lle->lle_extent->e_end) ||

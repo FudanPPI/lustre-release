@@ -27,6 +27,7 @@ extern struct lu_device_type echo_srv_type;
 int echo_persistent_pages_init(void);
 void echo_persistent_pages_fini(void);
 #endif /* HAVE_SERVER_SUPPORT */
+extern const struct obd_ops echo_client_obd_ops;
 
 /* mapping value to tell page is not encrypted */
 #define ECHO_MAPPING_UNENCRYPTED ((void *)1)

@@ -789,27 +789,6 @@ AC_DEFUN([LC_KIOCB_KI_LEFT], [
 ]) # LC_KIOCB_KI_LEFT
 
 #
-# LC_REGISTER_SHRINKER_RET
-#
-# v3.11-8748-g1d3d4437eae1 register_shrinker returns a status
-#
-AC_DEFUN([LC_SRC_REGISTER_SHRINKER_RET], [
-	LB2_LINUX_TEST_SRC([register_shrinker_ret], [
-		#include <linux/mm.h>
-	],[
-		if (register_shrinker(NULL))
-			unregister_shrinker(NULL);
-	],[])
-])
-AC_DEFUN([LC_REGISTER_SHRINKER_RET], [
-	LB2_MSG_LINUX_TEST_RESULT([if register_shrinker() returns status],
-	[register_shrinker_ret], [
-		AC_DEFINE(HAVE_REGISTER_SHRINKER_RET, 1,
-			[register_shrinker() returns status])
-	])
-]) # LC_REGISTER_SHRINKER_RET
-
-#
 # LC_VFS_RENAME_5ARGS
 #
 # 3.13 has vfs_rename with 5 args
@@ -1077,27 +1056,6 @@ AC_DEFUN([LC_HAVE_IOV_ITER_TRUNCATE], [
 		AC_DEFINE(HAVE_IOV_ITER_TRUNCATE, 1, [iov_iter_truncate exists])
 	])
 ]) # LC_HAVE_IOV_ITER_TRUNCATE
-
-#
-# LC_HAVE_FILE_OPERATIONS_READ_WRITE_ITER
-#
-# 3.16 introduces [read|write]_iter to struct file_operations
-#
-AC_DEFUN([LC_SRC_HAVE_FILE_OPERATIONS_READ_WRITE_ITER], [
-	LB2_LINUX_TEST_SRC([file_function_iter], [
-		#include <linux/fs.h>
-	],[
-		((struct file_operations *)NULL)->read_iter(NULL, NULL);
-		((struct file_operations *)NULL)->write_iter(NULL, NULL);
-	])
-])
-AC_DEFUN([LC_HAVE_FILE_OPERATIONS_READ_WRITE_ITER], [
-	LB2_MSG_LINUX_TEST_RESULT([if 'file_operations.[read|write]_iter' exist],
-	[file_function_iter], [
-		AC_DEFINE(HAVE_FILE_OPERATIONS_READ_WRITE_ITER, 1,
-			[file_operations.[read|write]_iter functions exist])
-	])
-]) # LC_HAVE_FILE_OPERATIONS_READ_WRITE_ITER
 
 #
 # LC_PAGECACHE_GET_PAGE
@@ -1416,17 +1374,6 @@ AC_DEFUN([LC_IOV_ITER_RW], [
 		AC_DEFINE(HAVE_IOV_ITER_RW, 1, [iov_iter_rw exists])
 	])
 ]) # LC_IOV_ITER_RW
-
-#
-# LC_HAVE_SYNC_READ_WRITE
-#
-# 4.1 new_sync_[read|write] no longer exported
-#
-AC_DEFUN([LC_HAVE_SYNC_READ_WRITE], [
-LB_CHECK_EXPORT([new_sync_read], [fs/read_write.c],
-	[AC_DEFINE(HAVE_SYNC_READ_WRITE, 1,
-			[new_sync_[read|write] is exported by the kernel])])
-]) # LC_HAVE_SYNC_READ_WRITE
 
 #
 # LC_HAVE___BI_CNT
@@ -2668,18 +2615,6 @@ is_encrypted, [
 	has_is_encrypted="yes"
 ])
 ]) # LC_IS_ENCRYPTED used by LC_CONFIG_CRYPTO
-
-#
-# LC_EXPORT_HAVE_SCHED_SHOW_TASK
-#
-# Linux commit v4.14-rc4-2-g0032f4e88976
-#  rcutorture: Dump writer stack if stalled
-#
-AC_DEFUN([LC_EXPORT_HAVE_SCHED_SHOW_TASK], [
-LB_CHECK_EXPORT([sched_show_task], [kernel/sched/core.c],
-	[AC_DEFINE(HAVE_SCHED_SHOW_TASK, 1,
-			[sched_show_task() is exported by the kernel])])
-]) # LC_EXPORT_HAVE_SCHED_SHOW_TASK
 
 #
 # LC_I_PAGES
@@ -4429,29 +4364,6 @@ AC_DEFUN([LC_HAVE_FOLIO_BATCH_REINIT], [
 ]) # LC_HAVE_FOLIO_BATCH_REINIT
 
 #
-# LC_HAVE_INODE_ATTACH_WB_FOLIO
-#
-# linux kernel v6.2-rc4 commit: 9cfb816b1c6c99f4b3c1d4a0fb096162cd17ec71
-# mm/fs: convert inode_attach_wb() to take a folio
-#
-AC_DEFUN([LC_SRC_HAVE_INODE_ATTACH_WB_FOLIO], [
-	LB2_LINUX_TEST_SRC([inode_attach_wb_folio_arg], [
-		#include <linux/writeback.h>
-	],[
-		struct folio *folio = NULL;
-
-		inode_attach_wb(NULL, folio);
-	],[-Werror])
-])
-AC_DEFUN([LC_HAVE_INODE_ATTACH_WB_FOLIO], [
-	LB2_MSG_LINUX_TEST_RESULT([if 'inode_attach_wb()' takes folio],
-	[inode_attach_wb_folio_arg], [
-		AC_DEFINE(HAVE_INODE_ATTACH_WB_FOLIO, 1,
-			['inode_attach_wb()' takes folio])
-	])
-]) # LC_HAVE_INODE_ATTACH_WB_FOLIO
-
-#
 # LC_HAVE_IOV_ITER_IOVEC
 #
 # linux kernel v6.3-rc4-32-g6eb203e1a868
@@ -5210,7 +5122,6 @@ AC_DEFUN([LC_PROG_LINUX_SRC], [
 	LC_SRC_HAVE_DENTRY_D_U_D_ALIAS_HLIST
 	LC_SRC_HAVE_DENTRY_D_CHILD
 	LC_SRC_KIOCB_KI_LEFT
-	LC_SRC_REGISTER_SHRINKER_RET
 
 	# 3.13
 	LC_SRC_VFS_RENAME_5ARGS
@@ -5231,7 +5142,6 @@ AC_DEFUN([LC_PROG_LINUX_SRC], [
 	LC_SRC_DIRECTIO_USE_ITER
 	LC_SRC_HAVE_IOV_ITER_INIT_DIRECTION
 	LC_SRC_HAVE_IOV_ITER_TRUNCATE
-	LC_SRC_HAVE_FILE_OPERATIONS_READ_WRITE_ITER
 	LC_SRC_PAGECACHE_GET_PAGE
 
 	# 3.17
@@ -5446,7 +5356,6 @@ AC_DEFUN([LC_PROG_LINUX_SRC], [
 	LC_SRC_HAVE_LOCKS_LOCK_FILE_WAIT_IN_FILELOCK
 	LC_SRC_HAVE_U64_CAPABILITY
 	LC_SRC_HAVE_FOLIO_BATCH_REINIT
-	LC_SRC_HAVE_INODE_ATTACH_WB_FOLIO
 
 	# 6.4
 	LC_SRC_HAVE_IOV_ITER_IOVEC
@@ -5538,7 +5447,6 @@ AC_DEFUN([LC_PROG_LINUX_RESULTS], [
 	LC_OLDSIZE_TRUNCATE_PAGECACHE
 	LC_PTR_ERR_OR_ZERO_MISSING
 	LC_KIOCB_KI_LEFT
-	LC_REGISTER_SHRINKER_RET
 
 	# 3.13
 	LC_VFS_RENAME_5ARGS
@@ -5559,7 +5467,6 @@ AC_DEFUN([LC_PROG_LINUX_RESULTS], [
 	LC_DIRECTIO_USE_ITER
 	LC_HAVE_IOV_ITER_INIT_DIRECTION
 	LC_HAVE_IOV_ITER_TRUNCATE
-	LC_HAVE_FILE_OPERATIONS_READ_WRITE_ITER
 	LC_PAGECACHE_GET_PAGE
 
 	# 3.17
@@ -5786,7 +5693,6 @@ AC_DEFUN([LC_PROG_LINUX_RESULTS], [
 	LC_HAVE_LOCKS_LOCK_FILE_WAIT_IN_FILELOCK
 	LC_HAVE_U64_CAPABILITY
 	LC_HAVE_FOLIO_BATCH_REINIT
-	LC_HAVE_INODE_ATTACH_WB_FOLIO
 
 	# 6.4
 	LC_HAVE_IOV_ITER_IOVEC
@@ -5864,9 +5770,6 @@ AC_DEFUN([LC_PROG_LINUX], [
 
 	# 4.8 - Check export
 	LC_EXPORT_DEFAULT_FILE_SPLICE_READ
-
-	# 4.15 - Check export
-	LC_EXPORT_HAVE_SCHED_SHOW_TASK
 
 	# 5.2 - Check export
 	LC_ACCOUNT_PAGE_DIRTIED

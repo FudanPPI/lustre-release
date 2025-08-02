@@ -2001,13 +2001,6 @@ static const struct lu_device_type_operations mgc_type_ops = {
 	.ldto_device_fini	= mgc_device_fini,
 };
 
-static struct lu_device_type mgc_device_type = {
-	.ldt_tags     = LU_DEVICE_MISC,
-	.ldt_name     = LUSTRE_MGC_NAME,
-	.ldt_ops      = &mgc_type_ops,
-	.ldt_ctx_tags = LCT_LOCAL
-};
-
 static const struct obd_ops mgc_obd_ops = {
 	.o_owner        = THIS_MODULE,
 	.o_add_conn     = client_import_add_conn,
@@ -2017,6 +2010,14 @@ static const struct obd_ops mgc_obd_ops = {
 	.o_set_info_async = mgc_set_info_async,
 	.o_get_info       = mgc_get_info,
 	.o_import_event = mgc_import_event,
+};
+
+static struct lu_device_type mgc_device_type = {
+	.ldt_tags     = LU_DEVICE_MISC,
+	.ldt_name     = LUSTRE_MGC_NAME,
+	.ldt_ops      = &mgc_type_ops,
+	.ldt_obd_ops  = &mgc_obd_ops,
+	.ldt_ctx_tags = LCT_LOCAL
 };
 
 static int mgc_param_requeue_timeout_min_set(const char *val,
@@ -2061,14 +2062,12 @@ static int __init mgc_init(void)
 	if (rc)
 		return rc;
 
-	return class_register_type(&mgc_obd_ops, NULL, false,
-				   LUSTRE_MGC_NAME,
-				   &mgc_device_type);
+	return class_register_type(&mgc_device_type);
 }
 
 static void __exit mgc_exit(void)
 {
-	class_unregister_type(LUSTRE_MGC_NAME);
+	class_unregister_type(&mgc_device_type);
 }
 
 MODULE_AUTHOR("OpenSFS, Inc. <http://www.lustre.org/>");

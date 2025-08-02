@@ -1836,13 +1836,6 @@ static const struct lu_device_type_operations osp_device_type_ops = {
 	.ldto_device_fini    = osp_device_fini
 };
 
-static struct lu_device_type osp_device_type = {
-	.ldt_tags     = LU_DEVICE_DT,
-	.ldt_name     = LUSTRE_OSP_NAME,
-	.ldt_ops      = &osp_device_type_ops,
-	.ldt_ctx_tags = LCT_MD_THREAD | LCT_DT_THREAD,
-};
-
 static const struct obd_ops osp_obd_device_ops = {
 	.o_owner	= THIS_MODULE,
 	.o_add_conn	= client_import_add_conn,
@@ -1855,6 +1848,14 @@ static const struct obd_ops osp_obd_device_ops = {
 	.o_import_event	= osp_import_event,
 	.o_iocontrol	= osp_iocontrol,
 	.o_statfs	= osp_obd_statfs,
+};
+
+static struct lu_device_type osp_device_type = {
+	.ldt_tags     = LU_DEVICE_DT,
+	.ldt_name     = LUSTRE_OSP_NAME,
+	.ldt_ops      = &osp_device_type_ops,
+	.ldt_obd_ops  = &osp_obd_device_ops,
+	.ldt_ctx_tags = LCT_MD_THREAD | LCT_DT_THREAD,
 };
 
 /**
@@ -1882,17 +1883,15 @@ static int __init osp_init(void)
 	if (rc)
 		return rc;
 
-	rc = class_register_type(&osp_obd_device_ops, NULL, false,
-				 LUSTRE_OSP_NAME, &osp_device_type);
+	rc = class_register_type(&osp_device_type);
 	if (rc != 0) {
 		lu_kmem_fini(osp_caches);
 		return rc;
 	}
 
-	rc = class_register_type(&lwp_obd_device_ops, NULL, false,
-				 LUSTRE_LWP_NAME, &lwp_device_type);
+	rc = class_register_type(&lwp_device_type);
 	if (rc != 0) {
-		class_unregister_type(LUSTRE_OSP_NAME);
+		class_unregister_type(&osp_device_type);
 		lu_kmem_fini(osp_caches);
 		return rc;
 	}
@@ -1930,8 +1929,8 @@ static void __exit osp_exit(void)
 		kobject_put(&sym->typ_kobj);
 	}
 
-	class_unregister_type(LUSTRE_LWP_NAME);
-	class_unregister_type(LUSTRE_OSP_NAME);
+	class_unregister_type(&lwp_device_type);
+	class_unregister_type(&osp_device_type);
 	lu_kmem_fini(osp_caches);
 }
 

@@ -97,8 +97,9 @@ static int lsm_lmm_verify_v1v3(struct lov_mds_md *lmm, size_t lmm_size,
 		goto out;
 	}
 
-	if (lmm->lmm_stripe_size == 0 ||
-	    (le32_to_cpu(lmm->lmm_stripe_size)&(LOV_MIN_STRIPE_SIZE-1)) != 0) {
+	if (pattern != (LOV_PATTERN_PARITY | LOV_PATTERN_RAID0) &&
+	    (lmm->lmm_stripe_size == 0 ||
+	     (le32_to_cpu(lmm->lmm_stripe_size)&(LOV_MIN_STRIPE_SIZE-1)) != 0)) {
 		rc = -EINVAL;
 		CERROR("lov: bad stripe size %u: rc = %d\n",
 		       le32_to_cpu(lmm->lmm_stripe_size), rc);
@@ -220,6 +221,7 @@ lsme_unpack(struct lov_obd *lov, struct lov_mds_md *lmm, size_t buf_size,
 	/* preserve the possible -1 stripe count for uninstantiated component */
 	lsme->lsme_stripe_count = le16_to_cpu(lmm->lmm_stripe_count);
 	lsme->lsme_layout_gen = le16_to_cpu(lmm->lmm_layout_gen);
+	lmm_oi_le_to_cpu(&lsme->lsme_oi, &lmm->lmm_oi);
 
 	if (pool_name) {
 		ssize_t pool_name_len;
@@ -254,7 +256,7 @@ lsme_unpack(struct lov_obd *lov, struct lov_mds_md *lmm, size_t buf_size,
 
 		ostid_le_to_cpu(&objects[i].l_ost_oi, &loi->loi_oi);
 		loi->loi_ost_idx = le32_to_cpu(objects[i].l_ost_idx);
-		loi->loi_ost_gen = le32_to_cpu(objects[i].l_ost_gen);
+		loi->loi_comp_id = le32_to_cpu(objects[i].l_ost_type);
 		if (lov_oinfo_is_dummy(loi))
 			continue;
 
@@ -306,6 +308,9 @@ retry_new_ost:
 	}
 
 	if (maxbytes) {
+		if (pattern == (LOV_PATTERN_PARITY | LOV_PATTERN_RAID0))
+			goto out_dom2;
+
 		if (min_stripe_maxbytes == 0)
 			min_stripe_maxbytes = LUSTRE_EXT4_STRIPE_MAXBYTES;
 
@@ -629,6 +634,8 @@ lsm_unpackmd_comp_md_v1(struct lov_obd *lov, void *buf, size_t buf_size)
 		if (lsme->lsme_flags & LCME_FL_NOSYNC)
 			lsme->lsme_timestamp =
 				le64_to_cpu(lcme->lcme_timestamp);
+		lsme->lsme_dstripe_count = lcme->lcme_dstripe_count;
+		lsme->lsme_cstripe_count = lcme->lcme_cstripe_count;
 		lu_extent_le_to_cpu(&lsme->lsme_extent, &lcme->lcme_extent);
 
 		if (i == entry_count - 1) {
@@ -756,19 +763,23 @@ void dump_lsm(unsigned int level, const struct lov_stripe_md *lsm)
 				   lse->lsme_flags, lse->lsme_magic,
 				   lse->lsme_layout_gen, lse->lsme_stripe_count,
 				   lse->lsme_stripe_size, lse->lsme_pool_name);
+			if (lsme_is_parity(lse))
+				CDEBUG(level,
+				       " dstripe count %u, cstripe_count %u\n",
+				       lse->lsme_dstripe_count,
+				       lse->lsme_cstripe_count);
 			if (!lsme_inited(lse) ||
 			    lse->lsme_pattern & LOV_PATTERN_F_RELEASED ||
 			    !lov_supported_comp_magic(lse->lsme_magic) ||
-			    !lov_pattern_supported(
-				    	lov_pattern(lse->lsme_pattern)))
+			    !lov_pattern_supported(lov_pattern(lse->lsme_pattern)))
 				continue;
 			for (j = 0; j < lse->lsme_stripe_count; j++) {
 				CDEBUG_LIMIT(level,
-					   "   oinfo:%p: ostid: "DOSTID" ost idx: %d gen: %d\n",
-					   lse->lsme_oinfo[j],
-					   POSTID(&lse->lsme_oinfo[j]->loi_oi),
-					   lse->lsme_oinfo[j]->loi_ost_idx,
-					   lse->lsme_oinfo[j]->loi_ost_gen);
+					     "   oinfo:%p: ostid: "DOSTID" ost idx: %d comp_id: %d\n",
+					     lse->lsme_oinfo[j],
+					     POSTID(&lse->lsme_oinfo[j]->loi_oi),
+					     lse->lsme_oinfo[j]->loi_ost_idx,
+					     lse->lsme_oinfo[j]->loi_comp_id);
 			}
 		}
 	}
